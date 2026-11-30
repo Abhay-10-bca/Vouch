@@ -1,0 +1,931 @@
+/* =========================================================
+   VOUCH HOMEPAGE STYLES
+   Timed Cards Opening Slider + Multi-Category Discovery
+   (Movies, TV Shows, Video Games via IGDB)
+   ========================================================= */
+
+.home-page {
+  min-height: 100vh;
+  background-color: #0d0d10;
+  color: #f4f4f5;
+  overflow-x: hidden;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+/* =========================================================
+   HERO: TIMED CARDS OPENING SLIDER (Giulio Cuscito Concept)
+   ========================================================= */
+
+.timed-slider-section {
+  position: relative;
+  width: 100%;
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 124px 32px 18px;
+  box-sizing: border-box;
+}
+
+.timed-slider-container {
+  display: grid;
+  grid-template-columns: 1fr 340px;
+  gap: 18px;
+  min-height: 470px;
+  position: relative;
+}
+
+/* ACTIVE MAIN CARD (LEFT / EXPANDED) */
+.active-card-stage {
+  position: relative;
+  border-radius: 20px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 34px 36px 24px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+  background-color: #121319;
+  transition: transform 0.3s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+  min-height: 440px;
+}
+
+.active-card-backdrop {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 25%;
+  filter: brightness(0.72) contrast(1.08);
+  transition: opacity 0.6s cubic-bezier(0.16, 1, 0.3, 1), transform 6s ease-out;
+  transform: scale(1.04);
+}
+
+.active-card-stage:hover .active-card-backdrop {
+  transform: scale(1.06);
+}
+
+/* CINEMATIC VIGNETTE OVERLAYS */
+.active-card-overlay {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to top,
+    rgba(10, 10, 14, 0.98) 0%,
+    rgba(10, 10, 14, 0.72) 38%,
+    rgba(10, 10, 14, 0.25) 75%,
+    rgba(10, 10, 14, 0.45) 100%
+  );
+  pointer-events: none;
+}
+
+.active-card-content {
+  position: relative;
+  z-index: 2;
+  max-width: 720px;
+}
+
+.slide-badges-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+.slide-type-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  padding: 5px 12px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+.slide-type-pill.game {
+  background: rgba(139, 92, 246, 0.22);
+  border-color: rgba(139, 92, 246, 0.45);
+  color: #c4b5fd;
+}
+
+.slide-type-pill.movie {
+  background: rgba(59, 130, 246, 0.22);
+  border-color: rgba(59, 130, 246, 0.45);
+  color: #93c5fd;
+}
+
+.slide-type-pill.tv {
+  background: rgba(16, 185, 129, 0.22);
+  border-color: rgba(16, 185, 129, 0.45);
+  color: #6ee7b7;
+}
+
+.slide-rating-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #fbbf24;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 9999px;
+}
+
+.slide-rating-pill span.verified {
+  color: #a1a1aa;
+  font-weight: 500;
+  font-size: 11px;
+  margin-left: 3px;
+}
+
+.slide-title {
+  font-size: clamp(28px, 3.6vw, 48px);
+  font-weight: 900;
+  letter-spacing: -0.035em;
+  line-height: 1.08;
+  margin: 0 0 8px;
+  color: #ffffff;
+  text-shadow: 0 4px 20px rgba(0, 0, 0, 0.8);
+}
+
+.slide-meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+  color: #d4d4d8;
+  margin-bottom: 10px;
+  font-weight: 500;
+}
+
+.slide-synopsis {
+  font-size: 14px;
+  line-height: 1.55;
+  color: #d1d5db;
+  margin: 0 0 16px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.7);
+}
+
+.slide-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+
+.slide-primary-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: #ffffff;
+  color: #0d0d10;
+  padding: 10px 22px;
+  border-radius: 9999px;
+  font-size: 13.5px;
+  font-weight: 700;
+  text-decoration: none;
+  transition: all 0.2s ease;
+  box-shadow: 0 4px 18px rgba(255, 255, 255, 0.25);
+}
+
+.slide-primary-btn:hover {
+  background: #e4e4e7;
+  transform: translateY(-2px);
+  box-shadow: 0 6px 24px rgba(255, 255, 255, 0.35);
+}
+
+.slide-secondary-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(8px);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  padding: 10px 20px;
+  border-radius: 9999px;
+  font-size: 13.5px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: all 0.2s ease;
+}
+
+.slide-secondary-btn:hover {
+  background: rgba(255, 255, 255, 0.15);
+  border-color: rgba(255, 255, 255, 0.3);
+  transform: translateY(-2px);
+}
+
+/* =========================================================
+   BOTTOM TIMED PROGRESS BAR & CONTROLS
+   ========================================================= */
+
+.slider-bottom-bar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  width: 100%;
+}
+
+.slider-step-indicator {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #ffffff;
+  white-space: nowrap;
+}
+
+.slider-step-indicator span.total {
+  color: #71717a;
+}
+
+.slider-progress-track {
+  flex: 1;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.15);
+  border-radius: 9999px;
+  overflow: hidden;
+  position: relative;
+}
+
+.slider-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #8b5cf6, #ec4899);
+  border-radius: 9999px;
+  transition: width 0.05s linear;
+}
+
+.slider-nav-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.slider-ctrl-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(0, 0, 0, 0.45);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.18s ease;
+  font-size: 11px;
+}
+
+.slider-ctrl-btn:hover {
+  background: rgba(255, 255, 255, 0.2);
+  border-color: rgba(255, 255, 255, 0.35);
+  transform: scale(1.08);
+}
+
+/* =========================================================
+   RIGHT SIDE: TIMED CARDS DECK (OPENING PEEK CARDS)
+   ========================================================= */
+
+.peek-cards-deck {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  justify-content: space-between;
+}
+
+.peek-card {
+  position: relative;
+  flex: 1;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: #151720;
+  cursor: pointer;
+  padding: 12px 14px;
+  display: flex;
+  align-items: flex-end;
+  text-align: left;
+  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+
+.peek-card-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: brightness(0.48) contrast(1.1);
+  transition: transform 0.4s ease, filter 0.25s ease;
+}
+
+.peek-card-overlay {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to top,
+    rgba(10, 10, 14, 0.95) 0%,
+    rgba(10, 10, 14, 0.45) 60%,
+    rgba(10, 10, 14, 0.2) 100%
+  );
+}
+
+.peek-card:hover {
+  transform: translateX(-4px) scale(1.02);
+  border-color: rgba(255, 255, 255, 0.25);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+}
+
+.peek-card:hover .peek-card-bg {
+  transform: scale(1.08);
+  filter: brightness(0.65) contrast(1.15);
+}
+
+.peek-card.active {
+  border-color: #8b5cf6;
+  box-shadow: 0 0 0 2px rgba(139, 92, 246, 0.4), 0 10px 28px rgba(0, 0, 0, 0.6);
+}
+
+.peek-card-info {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+}
+
+.peek-card-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 3px;
+}
+
+.peek-card-step {
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  color: #a1a1aa;
+}
+
+.peek-card-tag {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #e4e4e7;
+}
+
+.peek-card-title {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: #ffffff;
+  margin: 0 0 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.peek-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: #a1a1aa;
+}
+
+.peek-card-rating {
+  color: #fbbf24;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+/* =========================================================
+   SEARCH & QUICK ANCHOR STRIP
+   ========================================================= */
+
+.home-search-strip {
+  max-width: 1440px;
+  margin: 0 auto 24px;
+  padding: 0 32px;
+  box-sizing: border-box;
+}
+
+.home-search-wrap {
+  max-width: 720px;
+  margin: 0 auto 14px;
+}
+
+/* QUICK CATEGORY PILLS (MOVIES, TV SHOWS, GAMES) */
+.home-category-quicklinks {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.cat-jump-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 18px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #d4d4d8;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  text-decoration: none;
+}
+
+.cat-jump-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.25);
+  color: #ffffff;
+  transform: translateY(-1px);
+}
+
+.cat-jump-btn.movies:hover {
+  border-color: #3b82f6;
+  color: #93c5fd;
+}
+
+.cat-jump-btn.tv:hover {
+  border-color: #10b981;
+  color: #6ee7b7;
+}
+
+.cat-jump-btn.games:hover {
+  border-color: #8b5cf6;
+  color: #c4b5fd;
+}
+
+/* =========================================================
+   MAIN SECTIONS: MOVIES, TV SHOWS, GAMES
+   ========================================================= */
+
+.home-section-block {
+  max-width: 1440px;
+  margin: 0 auto 28px;
+  padding: 0 32px;
+  box-sizing: border-box;
+}
+
+.section-hero-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.section-header-left {
+  max-width: 720px;
+}
+
+.section-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  padding: 4px 11px;
+  border-radius: 9999px;
+  margin-bottom: 6px;
+}
+
+.section-badge.movie {
+  background: rgba(59, 130, 246, 0.15);
+  border: 1px solid rgba(59, 130, 246, 0.35);
+  color: #60a5fa;
+}
+
+.section-badge.tv {
+  background: rgba(16, 185, 129, 0.15);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  color: #34d399;
+}
+
+.section-badge.game {
+  background: rgba(139, 92, 246, 0.15);
+  border: 1px solid rgba(139, 92, 246, 0.35);
+  color: #a78bfa;
+}
+
+.section-badge.creator {
+  background: rgba(245, 158, 11, 0.15);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  color: #fbbf24;
+}
+
+.section-title {
+  font-size: clamp(22px, 2.8vw, 32px);
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  margin: 0 0 4px;
+  color: #ffffff;
+  transition: color 0.2s ease;
+}
+
+.section-subtitle {
+  font-size: 14px;
+  color: #a1a1aa;
+  margin: 0;
+  line-height: 1.45;
+  transition: color 0.2s ease;
+}
+
+.section-view-all-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #a1a1aa;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: all 0.18s ease;
+}
+
+.section-view-all-link:hover {
+  color: #ffffff;
+  transform: translateX(3px);
+}
+
+/* =========================================================
+   GAMES CARDS GRID (IGDB SPECIALIZED)
+   ========================================================= */
+
+.home-games-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+  gap: 16px;
+}
+
+.home-game-card {
+  display: flex;
+  flex-direction: column;
+  background: #13141c;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  text-decoration: none;
+  color: inherit;
+  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
+}
+
+.home-game-card:hover {
+  transform: translateY(-5px);
+  border-color: rgba(139, 92, 246, 0.45);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(139, 92, 246, 0.25);
+}
+
+.game-card-media {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  overflow: hidden;
+  background: #181924;
+}
+
+.game-card-cover {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.4s ease;
+}
+
+.home-game-card:hover .game-card-cover {
+  transform: scale(1.06);
+}
+
+.game-card-rating-badge {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  background: rgba(10, 10, 14, 0.85);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #fbbf24;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 3px 7px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.game-card-body {
+  padding: 12px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  background: #13141c;
+}
+
+.game-card-title {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: #ffffff;
+  margin: 0 0 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: color 0.2s ease;
+}
+
+.game-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #a1a1aa;
+  margin-bottom: 8px;
+  transition: color 0.2s ease;
+}
+
+.game-card-platforms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: auto;
+}
+
+.platform-pill {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2.5px 6px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #d4d4d8;
+  transition: background 0.2s, color 0.2s;
+}
+
+/* =========================================================
+   CREATOR SPOTLIGHTS SECTION
+   ========================================================= */
+
+.home-creator-shelves {
+  max-width: 1440px;
+  margin: 0 auto 28px;
+  padding: 0 32px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+/* =========================================================
+   TRUST & SOURCE BREAKDOWN
+   ========================================================= */
+
+.home-sources-banner {
+  max-width: 1440px;
+  margin: 0 auto 28px;
+  padding: 24px 32px;
+  text-align: center;
+  background: radial-gradient(circle at 50% 50%, rgba(255, 255, 255, 0.03) 0%, transparent 70%);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  box-sizing: border-box;
+}
+
+.sources-label {
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  color: #71717a;
+  text-transform: uppercase;
+  margin-bottom: 14px;
+}
+
+.sources-logos-row {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 32px;
+  flex-wrap: wrap;
+}
+
+.source-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: #d4d4d8;
+  letter-spacing: -0.01em;
+}
+
+.source-item.rt { color: #f87171; }
+.source-item.imdb { color: #facc15; }
+.source-item.meta { color: #60a5fa; }
+.source-item.igdb { color: #c084fc; }
+
+/* =========================================================
+   LIGHT THEME OVERRIDES (CRITICAL FIX FOR VISIBILITY)
+   ========================================================= */
+
+[data-theme="light"] .home-page {
+  background-color: #f7f6f2;
+  color: #18181b;
+}
+
+[data-theme="light"] .section-title {
+  color: #18181b;
+}
+
+[data-theme="light"] .section-subtitle {
+  color: #52525b;
+}
+
+[data-theme="light"] .section-view-all-link {
+  color: #6366f1;
+}
+
+[data-theme="light"] .section-view-all-link:hover {
+  color: #4338ca;
+}
+
+/* Category jump pills in light mode */
+[data-theme="light"] .cat-jump-btn {
+  background: #ffffff;
+  border-color: rgba(0, 0, 0, 0.1);
+  color: #3f3f46;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+}
+
+[data-theme="light"] .cat-jump-btn:hover {
+  background: #f4f4f5;
+  color: #18181b;
+  border-color: rgba(0, 0, 0, 0.2);
+}
+
+[data-theme="light"] .cat-jump-btn.movies:hover {
+  border-color: #3b82f6;
+  color: #1d4ed8;
+}
+
+[data-theme="light"] .cat-jump-btn.tv:hover {
+  border-color: #10b981;
+  color: #047857;
+}
+
+[data-theme="light"] .cat-jump-btn.games:hover {
+  border-color: #8b5cf6;
+  color: #6d28d9;
+}
+
+/* Game cards in light mode */
+[data-theme="light"] .home-game-card {
+  background: #ffffff;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
+  color: #18181b;
+}
+
+[data-theme="light"] .home-game-card:hover {
+  border-color: rgba(139, 92, 246, 0.5);
+  box-shadow: 0 12px 28px rgba(139, 92, 246, 0.14), 0 0 0 1px rgba(139, 92, 246, 0.3);
+}
+
+[data-theme="light"] .game-card-body {
+  background: #ffffff;
+}
+
+[data-theme="light"] .game-card-title {
+  color: #18181b;
+}
+
+[data-theme="light"] .game-card-meta {
+  color: #71717a;
+}
+
+[data-theme="light"] .platform-pill {
+  background: rgba(0, 0, 0, 0.05);
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  color: #52525b;
+}
+
+[data-theme="light"] .game-card-rating-badge {
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(217, 119, 6, 0.35);
+  color: #b45309;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+
+/* Sources banner in light mode */
+[data-theme="light"] .home-sources-banner {
+  background: radial-gradient(circle at 50% 50%, rgba(0, 0, 0, 0.03) 0%, transparent 70%);
+  border-top: 1px solid rgba(0, 0, 0, 0.08);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+}
+
+[data-theme="light"] .sources-label {
+  color: #71717a;
+}
+
+[data-theme="light"] .source-item {
+  color: #3f3f46;
+}
+
+/* Timed Hero slider light mode card border & shadows */
+[data-theme="light"] .active-card-stage {
+  border-color: rgba(0, 0, 0, 0.12);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.12);
+}
+
+[data-theme="light"] .peek-card {
+  border-color: rgba(0, 0, 0, 0.1);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.08);
+}
+
+[data-theme="light"] .peek-card.active {
+  border-color: #8b5cf6;
+  box-shadow: 0 0 0 2px rgba(139, 92, 246, 0.35), 0 8px 22px rgba(0, 0, 0, 0.12);
+}
+
+/* =========================================================
+   RESPONSIVE DESIGN
+   ========================================================= */
+
+@media (max-width: 1024px) {
+  .timed-slider-container {
+    grid-template-columns: 1fr;
+  }
+
+  .peek-cards-deck {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+  }
+
+  .peek-card {
+    min-height: 105px;
+  }
+}
+
+@media (max-width: 768px) {
+  .timed-slider-section {
+    padding: 72px 16px 14px;
+  }
+
+  .active-card-stage {
+    padding: 22px 18px 18px;
+    min-height: 380px;
+  }
+
+  .slide-title {
+    font-size: 28px;
+  }
+
+  .slide-synopsis {
+    font-size: 13px;
+    -webkit-line-clamp: 2;
+  }
+
+  .peek-cards-deck {
+    grid-template-columns: 1fr;
+  }
+
+  .home-section-block,
+  .home-creator-shelves,
+  .home-search-strip {
+    padding: 0 16px;
+    margin-bottom: 22px;
+  }
+
+  .home-games-grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+  }
+}

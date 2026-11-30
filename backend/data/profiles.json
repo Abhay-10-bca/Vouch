@@ -1,0 +1,13 @@
+[
+  {
+    "id": "demo-viewer-rvu",
+    "username": "demo_critic",
+    "display_name": "Movie Critic",
+    "bio": "Passionate about movies and cinema.",
+    "favorite_genre": "Sci-Fi",
+    "avatar_icon": "🎬",
+    "archetype": "auteur",
+    "created_at": "2026-11-10T16:49:58.142Z",
+    "updated_at": "2026-11-10T16:50:30.085Z"
+  }
+]

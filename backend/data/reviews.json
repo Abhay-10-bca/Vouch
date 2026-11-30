@@ -1,0 +1,68 @@
+[
+  {
+    "id": "21041d9c-14d9-4c5f-8ef1-ee04f8d8e195",
+    "movieId": "693134",
+    "movieTitle": "Dune: Part Two",
+    "userId": "demo-viewer-rvu",
+    "name": "Demo Viewer",
+    "rating": 5,
+    "title": "Mindblowing",
+    "text": "The cinematics were amazing, and the vfx was superb",
+    "likes": 0,
+    "verified": false,
+    "createdAt": "2026-11-10T17:05:34.191Z"
+  },
+  {
+    "id": "43864190-8b5d-48aa-8d08-ba76defcf64b",
+    "movieId": "693134",
+    "movieTitle": "Dune: Part Two",
+    "userId": "demo-viewer-rvu",
+    "name": "Demo Viewer",
+    "rating": 5,
+    "title": "Amazing movie",
+    "text": "Excellent cinematography and storytelling.",
+    "likes": 0,
+    "verified": false,
+    "createdAt": "2026-11-10T16:53:04.360Z"
+  },
+  {
+    "id": "7eac4529-db85-4aa1-8e2e-cdad63aa9249",
+    "movieId": "693134",
+    "movieTitle": "Dune: Part Two",
+    "userId": "demo-viewer-rvu",
+    "name": "Demo Viewer",
+    "rating": 4,
+    "title": "Very good movie",
+    "text": "Updated review after watching it again.",
+    "likes": 0,
+    "verified": false,
+    "createdAt": "2026-11-10T16:43:44.625Z",
+    "updatedAt": "2026-11-10T16:44:35.788Z"
+  },
+  {
+    "id": "42251ece-184e-46f1-a747-078fa850cf76",
+    "movieId": "693134",
+    "movieTitle": "Dune: Part Two",
+    "userId": "demo-viewer-rvu",
+    "name": "Demo Viewer",
+    "rating": 5,
+    "title": "Amazing movie",
+    "text": "Excellent cinematography and storytelling.",
+    "likes": 0,
+    "verified": false,
+    "createdAt": "2026-11-10T16:43:08.498Z"
+  },
+  {
+    "id": "e7c29885-106c-47ee-af47-f9ec106a960f",
+    "movieId": "693134",
+    "movieTitle": "Dune: Part Two",
+    "userId": "local-demo-user",
+    "name": "Abhay",
+    "rating": 5,
+    "title": "This movie is amazing",
+    "text": "Movie is amazing",
+    "likes": 0,
+    "verified": false,
+    "createdAt": "2026-11-10T16:16:19.880Z"
+  }
+]
