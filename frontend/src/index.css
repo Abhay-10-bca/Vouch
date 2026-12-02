@@ -905,12 +905,19 @@ img {
 }
 
 .movie-card-placeholder {
-  display: grid;
-  place-items: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
   aspect-ratio: 2 / 3;
-  background: #e8e7e2;
-  color: #777;
+  padding: 16px;
+  text-align: center;
+  background: #181924;
+  color: #71717a;
   font-size: 13px;
+  font-weight: 600;
 }
 
 /* =========================================================
@@ -10715,6 +10722,342 @@ select:focus-visible {
 }
 
 /* ============================================================
+   EDITORIAL MOVIE / TV HERO (BLADE RUNNER / JOKER INSPIRED)
+   ============================================================ */
+
+.product-page-enhanced .product-hero.product-hero-editorial {
+  position: relative;
+  display: grid !important;
+  grid-template-columns: 1fr 290px !important;
+  gap: 0 !important;
+  padding: 0 !important;
+  border-radius: 20px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #111116;
+  margin-bottom: 28px;
+}
+
+.product-hero-backdrop-layer {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center 22%;
+  opacity: 0.34;
+  filter: blur(18px) saturate(1.2);
+  transform: scale(1.08);
+  z-index: 0;
+  pointer-events: none;
+}
+
+.product-hero-tint-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background:
+    radial-gradient(760px 440px at 26% 22%, color-mix(in srgb, var(--movie-accent, #ff5436) 28%, transparent), transparent 72%),
+    linear-gradient(90deg, rgba(13, 13, 18, 0.88) 0%, rgba(13, 13, 18, 0.66) 58%, rgba(13, 13, 18, 0.92) 100%);
+  pointer-events: none;
+}
+
+.product-hero-main-col {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: 230px 1fr;
+  gap: 34px;
+  align-items: center;
+  padding: 40px 42px;
+}
+
+.editorial-meta-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #d4d4d8;
+  margin-bottom: 10px;
+}
+
+.editorial-meta-sep {
+  opacity: 0.4;
+}
+
+.product-hero-editorial .product-title-heading {
+  font-size: clamp(34px, 4vw, 56px);
+  font-weight: 900;
+  letter-spacing: -0.035em;
+  line-height: 1.04;
+  margin: 0 0 12px;
+  text-wrap: balance;
+}
+
+.product-editorial-rail {
+  position: relative;
+  z-index: 2;
+  border-left: 1px solid rgba(255, 255, 255, 0.12);
+  padding: 28px 24px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 20px;
+  background: rgba(12, 12, 16, 0.56);
+  backdrop-filter: blur(12px);
+}
+
+.editorial-specs-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.editorial-spec-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.editorial-spec-label {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: rgba(255, 255, 255, 0.48);
+  text-transform: uppercase;
+}
+
+.editorial-spec-val {
+  font-size: 13px;
+  font-weight: 600;
+  color: #f4f4f5;
+  line-height: 1.35;
+}
+
+.product-series-sidebar.editorial-series-block {
+  padding: 14px 0 0;
+  border: none;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.editorial-trailer-card {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: #18181f;
+  background-size: cover;
+  background-position: center;
+  cursor: pointer;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  transition: transform 0.2s ease, border-color 0.2s ease;
+}
+
+.editorial-trailer-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--movie-accent, #ff5436);
+}
+
+.editorial-trailer-scrim {
+  position: absolute;
+  inset: 0;
+  background: rgba(10, 10, 14, 0.54);
+  transition: background 0.2s ease;
+}
+
+.editorial-trailer-card:hover .editorial-trailer-scrim {
+  background: rgba(10, 10, 14, 0.36);
+}
+
+.editorial-trailer-inner {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+}
+
+.editorial-trailer-play {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: #ffffff;
+  color: #111115;
+  display: grid;
+  place-items: center;
+}
+
+@media (max-width: 1020px) {
+  .product-page-enhanced .product-hero.product-hero-editorial {
+    grid-template-columns: 1fr !important;
+  }
+  .product-hero-main-col {
+    grid-template-columns: 1fr;
+    padding: 28px 22px;
+  }
+  .product-editorial-rail {
+    border-left: none;
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
+  }
+}
+
+/* ============================================================
+   COMPACT PLATFORM CONSENSUS COLUMNS
+   ============================================================ */
+
+.compact-consensus-card {
+  max-width: 720px;
+  margin: 0 auto 20px;
+  display: grid;
+  grid-template-columns: 165px 1fr;
+  background: #141418;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  overflow: hidden;
+  min-height: 112px;
+}
+
+.compact-consensus-intro {
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  border-right: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.compact-consensus-intro h3 {
+  font-size: 15px;
+  font-weight: 800;
+  color: #f4f4f5;
+  margin: 0 0 3px;
+  letter-spacing: -0.02em;
+}
+
+.compact-consensus-intro p {
+  font-size: 11px;
+  line-height: 1.35;
+  color: #a1a1aa;
+  margin: 0;
+}
+
+.compact-consensus-cols {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.compact-consensus-col {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  border-right: 1px solid rgba(255, 255, 255, 0.07);
+  transition: background 0.18s ease;
+}
+
+.compact-consensus-col:last-child {
+  border-right: none;
+}
+
+.compact-consensus-col:hover {
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.compact-col-head {
+  padding: 10px 12px 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.compact-col-label {
+  font-size: 10px;
+  font-weight: 600;
+  color: #a1a1aa;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.compact-col-score {
+  font-size: 16px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #ffffff;
+  letter-spacing: -0.02em;
+}
+
+.compact-col-bar-area {
+  position: relative;
+  height: 52px;
+  display: flex;
+  align-items: flex-end;
+}
+
+.compact-col-bar {
+  width: 100%;
+  transition: height 0.45s cubic-bezier(0.16, 1, 0.3, 1);
+  opacity: 0.92;
+}
+
+.compact-consensus-col:hover .compact-col-bar {
+  opacity: 1;
+}
+
+@media (max-width: 768px) {
+  .compact-consensus-card {
+    grid-template-columns: 1fr;
+  }
+  .compact-consensus-intro {
+    border-right: none;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  }
+  .compact-consensus-cols {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .compact-consensus-col:nth-child(2n) {
+    border-right: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+:focus-visible {
+  outline: 2px solid #ff5436;
+  outline-offset: 2px;
+}
+
+.modal-content {
+  overscroll-behavior: contain;
+}
+
+select {
+  background-color: #141418;
+  color: #f4f4f5;
+}
+
+/* ============================================================
    WHERE TO WATCH STREAMING STRIP
    ============================================================ */
 
@@ -11106,7 +11449,15 @@ select:focus-visible {
 .review-score strong {
   font-size: 44px;
   font-weight: 900;
+  letter-spacing: -0.02em;
   color: #ffffff;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.review-score strong span {
+  letter-spacing: 0;
 }
 
 [data-theme="light"] .review-score strong {

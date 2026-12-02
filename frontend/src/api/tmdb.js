@@ -70,9 +70,11 @@ export async function getMovieDetails(movieId, type) {
 // TRENDING MOVIES
 // ============================================================
 
-export async function getTrendingMovies(timeWindow = "week") {
+export async function getTrendingMovies(timeWindow = "week", { latestOnly = false } = {}) {
   try {
-    const response = await fetch(`${API_BASE}/movies/trending?timeWindow=${timeWindow}`);
+    const params = new URLSearchParams({ timeWindow });
+    if (latestOnly) params.append("latestOnly", "1");
+    const response = await fetch(`${API_BASE}/movies/trending?${params.toString()}`);
     if (response.ok) {
       const data = await response.json();
       if (Array.isArray(data.results) && data.results.length > 0) {
@@ -83,7 +85,7 @@ export async function getTrendingMovies(timeWindow = "week") {
     console.warn("Falling back to curated trending movies:", err);
   }
 
-  return FALLBACK_TRENDING;
+  return latestOnly ? [] : FALLBACK_TRENDING;
 }
 
 // ============================================================
@@ -103,7 +105,7 @@ export async function getNewReleases(page = 1) {
     console.warn("Falling back to curated new releases:", err);
   }
 
-  return FALLBACK_NEW_RELEASES;
+  return [];
 }
 
 // ============================================================

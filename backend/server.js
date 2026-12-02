@@ -284,16 +284,147 @@ app.get("/api/health", (req, res) => {
 // SEARCH MOVIES
 // ============================================================
 //
-// OMDb is used first.
-//
-// If:
-// - OMDb key is missing
-// - OMDb returns an error
-// - OMDb request limit is reached
-// - OMDb returns no results
-//
-// then TMDB is used as fallback.
-//
+// ------------------------------------------------------------
+// SEARCH: OMDb PRIMARY + SMART RELAXATION + TMDB FALLBACK
+// ------------------------------------------------------------
+
+const NUMBER_EQUIVALENTS = [
+  { digit: "1", word: "one", roman: "i" },
+  { digit: "2", word: "two", roman: "ii" },
+  { digit: "3", word: "three", roman: "iii" },
+  { digit: "4", word: "four", roman: "iv" },
+  { digit: "5", word: "five", roman: "v" },
+  { digit: "6", word: "six", roman: "vi" },
+  { digit: "7", word: "seven", roman: "vii" },
+  { digit: "8", word: "eight", roman: "viii" },
+  { digit: "9", word: "nine", roman: "ix" },
+  { digit: "10", word: "ten", roman: "x" },
+];
+
+function normalizeForSearchMatch(text) {
+  let s = String(text || "")
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/['’`]/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+
+  // Normalize "part two" / "two" / "ii" -> "2" so "dune 2" matches "Dune: Part Two"
+  s = s.replace(/\bpart\s+/g, "");
+  for (const { digit, word, roman } of NUMBER_EQUIVALENTS) {
+    s = s.replace(new RegExp(`\\b(${word}|${roman})\\b`, "g"), digit);
+  }
+  return s.replace(/\s+/g, " ").trim();
+}
+
+function buildRelaxedSearchQueries(rawQuery) {
+  const q = rawQuery.trim();
+  const variants = [];
+  const seen = new Set([q.toLowerCase()]);
+
+  const add = (candidate) => {
+    const c = String(candidate || "").trim();
+    if (!c || c.length < 2) return;
+    const key = c.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      variants.push(c);
+    }
+  };
+
+  // Strip trailing noise words like "movie", "film", "series", "show"
+  const withoutNoise = q.replace(/\b(movie|film|series|tv\s*show|show)\b$/i, "").trim();
+  if (withoutNoise && withoutNoise !== q) add(withoutNoise);
+
+  // Common missing-hyphen / merged-word patterns
+  add(q.replace(/\bspiderman\b/gi, "Spider-Man"));
+  add(q.replace(/\bxmen\b/gi, "X-Men"));
+  add(q.replace(/\bantman\b/gi, "Ant-Man"));
+  add(q.replace(/\bironman\b/gi, "Iron Man"));
+  add(q.replace(/\bscifi\b/gi, "Sci-Fi"));
+
+  // Replace trailing/standalone numbers with word / "part word" / Roman numeral and vice-versa
+  for (const { digit, word, roman } of NUMBER_EQUIVALENTS) {
+    const digitRe = new RegExp(`\\b${digit}\\b`, "i");
+    if (digitRe.test(q)) {
+      add(q.replace(digitRe, `part ${word}`));
+      add(q.replace(digitRe, word));
+      add(q.replace(digitRe, roman.toUpperCase()));
+    }
+    const wordRe = new RegExp(`\\b${word}\\b`, "i");
+    if (wordRe.test(q)) {
+      add(q.replace(wordRe, digit));
+      add(q.replace(wordRe, `part ${word}`));
+    }
+  }
+
+  // Progressive base-title fallback (e.g. "dune 2" -> "dune", "john wick 4" -> "john wick")
+  const tokens = q.split(/\s+/).filter(Boolean);
+  if (tokens.length >= 2) {
+    add(tokens.slice(0, tokens.length - 1).join(" "));
+    if (tokens.length >= 3) {
+      add(tokens.slice(0, 2).join(" "));
+    }
+  }
+
+  return variants.slice(0, 5);
+}
+
+function scoreSearchCandidate(item, rawQuery) {
+  const normQuery = normalizeForSearchMatch(rawQuery);
+  const normTitle = normalizeForSearchMatch(item.title || "");
+  if (!normQuery || !normTitle) return 0;
+
+  let score = 0;
+
+  if (normTitle === normQuery) {
+    score += 120;
+  } else if (normTitle.startsWith(normQuery)) {
+    score += 75;
+  } else if (normTitle.includes(normQuery)) {
+    score += 55;
+  }
+
+  // Token overlap (handles "dune 2" -> "dune 2" after normalization of "Dune: Part Two")
+  const qTokens = normQuery.split(" ").filter(Boolean);
+  const tTokens = new Set(normTitle.split(" ").filter(Boolean));
+  if (qTokens.length > 0) {
+    let matched = 0;
+    for (const qt of qTokens) {
+      if (tTokens.has(qt)) {
+        matched += 1;
+      } else {
+        for (const tt of tTokens) {
+          if (tt.startsWith(qt) || qt.startsWith(tt)) {
+            matched += 0.65;
+            break;
+          }
+        }
+      }
+    }
+    score += Math.round((matched / qTokens.length) * 50);
+  }
+
+  if (item.poster || item.Poster) score += 18;
+  if (item.type === "movie" || item.type === "series") score += 10;
+
+  const yearNum = parseInt(String(item.year || "").slice(0, 4), 10);
+  if (!Number.isNaN(yearNum) && yearNum >= 2000) {
+    score += Math.min(8, Math.floor((yearNum - 2000) / 4));
+  }
+
+  return score;
+}
+
+async function omdbSafeJson(params) {
+  const res = await omdbRequest(params);
+  return res.json();
+}
+
+function normalizeSingleOMDbTitle(item) {
+  if (!item || item.Response !== "True" || !item.imdbID) return [];
+  return normalizeOMDbSearchResults({ Response: "True", Search: [item] });
+}
 
 app.get("/api/search/movie", async (req, res) => {
   try {
@@ -306,45 +437,105 @@ app.get("/api/search/movie", async (req, res) => {
     }
 
     // --------------------------------------------------------
-    // 1. TRY OMDb
+    // 1. TRY OMDb (Primary + Smart Relaxation for strict queries)
     // --------------------------------------------------------
+    let omdbResponded = false;
 
     if (hasOMDb()) {
       try {
         console.log(`OMDb search: "${query}"`);
 
-        // Search OMDb across both movies and TV series
-        const response = await omdbRequest({
-          s: query,
-        });
+        const collected = new Map();
+        const mergeItems = (items) => {
+          for (const item of items) {
+            if (item?.imdbID && !collected.has(item.imdbID)) {
+              collected.set(item.imdbID, item);
+            }
+          }
+        };
 
-        const data = await response.json();
+        const yearMatch = query.match(/^(.+?)\s+((?:19|20)\d{2})$/);
+        let primaryData = null;
 
-        if (data.Response === "True" && Array.isArray(data.Search)) {
-          console.log(
-            `OMDb returned ${data.Search.length} result(s)`
+        if (yearMatch) {
+          const cleanTitle = yearMatch[1].trim();
+          const yearParam = yearMatch[2];
+          const yearData = await omdbSafeJson({ s: cleanTitle, y: yearParam });
+          omdbResponded = true;
+          if (yearData.Response === "True" && Array.isArray(yearData.Search)) {
+            primaryData = yearData;
+          }
+        }
+
+        if (!primaryData) {
+          primaryData = await omdbSafeJson({ s: query });
+          omdbResponded = true;
+        }
+
+        if (primaryData.Response === "True" && Array.isArray(primaryData.Search)) {
+          mergeItems(normalizeOMDbSearchResults(primaryData));
+        } else {
+          const errText = String(primaryData.Error || "");
+          console.warn("OMDb primary search note:", errText || "No results");
+
+          // Short queries like "f1", "up", "it" trigger "Too many results." in OMDb `s=`
+          if (/too many results/i.test(errText) || query.length <= 3) {
+            const shortLookups = await Promise.allSettled([
+              omdbSafeJson({ t: query }),
+              omdbSafeJson({ t: query, type: "movie" }),
+              omdbSafeJson({ t: query, type: "series" }),
+              omdbSafeJson({ s: `${query} movie` }),
+            ]);
+            for (const r of shortLookups) {
+              if (r.status !== "fulfilled" || !r.value) continue;
+              const val = r.value;
+              if (Array.isArray(val.Search)) {
+                mergeItems(normalizeOMDbSearchResults(val));
+              } else if (val.Response === "True") {
+                mergeItems(normalizeSingleOMDbTitle(val));
+              }
+            }
+          }
+        }
+
+        // If still 0 results (or only 1 result for a multi-word/numbered query like "dune 2"),
+        // run relaxed variants ("dune part two", "dune two", "dune") + exact `t=` lookup.
+        if (collected.size === 0 || (collected.size <= 1 && /\d|\s/.test(query))) {
+          const relaxedQueries = buildRelaxedSearchQueries(query);
+          const relaxedCalls = [
+            ...(collected.size === 0 ? [omdbSafeJson({ t: query })] : []),
+            ...relaxedQueries.map((rq) => omdbSafeJson({ s: rq })),
+          ];
+
+          const relaxedResults = await Promise.allSettled(relaxedCalls);
+          for (const r of relaxedResults) {
+            if (r.status !== "fulfilled" || !r.value) continue;
+            const val = r.value;
+            if (val.Response === "True" && Array.isArray(val.Search)) {
+              mergeItems(normalizeOMDbSearchResults(val));
+            } else if (val.Response === "True" && val.imdbID) {
+              mergeItems(normalizeSingleOMDbTitle(val));
+            }
+          }
+        }
+
+        if (collected.size > 0) {
+          const ranked = Array.from(collected.values()).sort(
+            (a, b) => scoreSearchCandidate(b, query) - scoreSearchCandidate(a, query)
           );
-
-          const normalized = normalizeOMDbSearchResults(data);
-          recordMovieSearch(query, normalized);
+          console.log(`OMDb returned ${ranked.length} ranked result(s) for "${query}"`);
+          recordMovieSearch(query, ranked);
 
           return res.json({
             source: "omdb",
-            results: normalized,
+            results: ranked,
           });
         }
-
-        console.warn(
-          "OMDb search failed:",
-          data.Error || "No results"
-        );
       } catch (error) {
         console.error("OMDb SEARCH ERROR:", error.message);
       }
     } else {
-      console.warn(
-        "OMDB_API_KEY is missing. Skipping OMDb search."
-      );
+      console.warn("OMDB_API_KEY is missing. Skipping OMDb search.");
     }
 
     // --------------------------------------------------------
@@ -370,6 +561,10 @@ app.get("/api/search/movie", async (req, res) => {
             body
           );
 
+          if (omdbResponded) {
+            return res.json({ source: "omdb", results: [] });
+          }
+
           return res.status(response.status).json({
             error: "TMDB search failed.",
           });
@@ -393,6 +588,15 @@ app.get("/api/search/movie", async (req, res) => {
       } catch (error) {
         console.error("TMDB SEARCH ERROR:", error.message, error.cause || "");
       }
+    }
+
+    // If OMDb responded cleanly with no matches (and TMDB is unavailable/timed out),
+    // return an empty result list (200) instead of a 503 outage error.
+    if (omdbResponded) {
+      return res.json({
+        source: "omdb",
+        results: [],
+      });
     }
 
     // --------------------------------------------------------
@@ -536,22 +740,132 @@ app.get("/api/movies/popular-genres", async (req, res) => {
 });
 
 // ------------------------------------------------------------
+// LATEST RELEASES FILTER & OMDb FALLBACK (NO OLD MOVIES)
+// ------------------------------------------------------------
+const LATEST_RELEASE_SEED_TITLES = [
+  "Project Hail Mary",
+  "The Odyssey",
+  "The Hunger Games: Sunrise on the Reaping",
+  "Avengers: Doomsday",
+  "Violent Night 2",
+  "Supergirl",
+  "Toy Story 5",
+  "Wildwood",
+  "Ramayana",
+  "Behemoth!",
+  "The Man With the Bag",
+  "La Bola Negra",
+];
+
+let omdbLatestCache = { fetchedAt: 0, results: [] };
+
+function isLatestReleaseItem(item) {
+  const now = new Date();
+  const currentYear = now.getFullYear();
+  const sixMonthsAgoMs = now.getTime() - 180 * 24 * 60 * 60 * 1000;
+
+  if (item?.release_date) {
+    const ts = Date.parse(item.release_date);
+    if (!Number.isNaN(ts)) {
+      return ts >= sixMonthsAgoMs;
+    }
+  }
+  const y = parseInt(item?.year, 10);
+  return !Number.isNaN(y) && y >= currentYear;
+}
+
+function filterAndSortLatestReleases(items) {
+  return (Array.isArray(items) ? items : [])
+    .filter(isLatestReleaseItem)
+    .sort((a, b) => {
+      const ta = a?.release_date ? Date.parse(a.release_date) || 0 : 0;
+      const tb = b?.release_date ? Date.parse(b.release_date) || 0 : 0;
+      return tb - ta;
+    });
+}
+
+async function getOmdbLatestReleasesFallback() {
+  const now = Date.now();
+  if (omdbLatestCache.results.length > 0 && now - omdbLatestCache.fetchedAt < 6 * 60 * 60 * 1000) {
+    return omdbLatestCache.results;
+  }
+  if (!hasOMDb()) return [];
+
+  const currentYear = String(new Date().getFullYear());
+  const fetched = await Promise.all(
+    LATEST_RELEASE_SEED_TITLES.map(async (title) => {
+      try {
+        const res = await omdbRequest({ t: title, y: currentYear, plot: "short" });
+        const d = await res.json();
+        if (d.Response !== "True" || !d.imdbID) return null;
+        const poster =
+          d.Poster && d.Poster !== "N/A"
+            ? d.Poster.includes("media-amazon.com")
+              ? `/api/image/omdb?url=${encodeURIComponent(d.Poster)}`
+              : d.Poster
+            : null;
+        const parsedDate =
+          d.Released && d.Released !== "N/A" && !Number.isNaN(Date.parse(d.Released))
+            ? new Date(d.Released).toISOString().slice(0, 10)
+            : `${currentYear}-01-01`;
+        return {
+          id: d.imdbID,
+          imdbID: d.imdbID,
+          title: d.Title || title,
+          year: d.Year || currentYear,
+          release_date: parsedDate,
+          rating: d.imdbRating && d.imdbRating !== "N/A" ? d.imdbRating : null,
+          poster,
+          image: poster,
+          genres: d.Genre && d.Genre !== "N/A" ? d.Genre.split(",").map((g) => g.trim()) : [],
+          overview: d.Plot && d.Plot !== "N/A" ? d.Plot : "",
+          type: d.Type || "movie",
+          source: "omdb",
+        };
+      } catch {
+        return null;
+      }
+    })
+  );
+
+  const valid = filterAndSortLatestReleases(fetched.filter(Boolean));
+  if (valid.length > 0) {
+    omdbLatestCache = { fetchedAt: now, results: valid };
+  }
+  return valid;
+}
+
+// ------------------------------------------------------------
 // TRENDING MOVIES
 // ------------------------------------------------------------
 app.get("/api/movies/trending", async (req, res) => {
   try {
     const timeWindow = req.query.timeWindow === "day" ? "day" : "week";
+    const latestOnly = req.query.latestOnly === "1" || req.query.latestOnly === "true";
 
     if (hasTMDB()) {
-      const response = await tmdbRequest(`/trending/movie/${timeWindow}`);
+      try {
+        const response = await tmdbRequest(`/trending/movie/${timeWindow}`);
 
-      if (response.ok) {
-        const data = await response.json();
-        return res.json({
-          source: "tmdb",
-          results: normalizeTMDBSearchResults(data),
-        });
+        if (response.ok) {
+          const data = await response.json();
+          const normalized = normalizeTMDBSearchResults(data);
+          return res.json({
+            source: "tmdb",
+            results: latestOnly ? filterAndSortLatestReleases(normalized) : normalized,
+          });
+        }
+      } catch (e) {
+        console.warn("TMDB trending fallback:", e.message);
       }
+    }
+
+    const omdbLatest = await getOmdbLatestReleasesFallback();
+    if (omdbLatest.length > 0) {
+      return res.json({
+        source: "omdb",
+        results: omdbLatest,
+      });
     }
 
     return res.status(503).json({
@@ -572,15 +886,30 @@ app.get("/api/movies/new-releases", async (req, res) => {
     const page = parseInt(req.query.page, 10) || 1;
 
     if (hasTMDB()) {
-      const response = await tmdbRequest(`/movie/now_playing?language=en-US&page=${page}`);
+      try {
+        const response = await tmdbRequest(`/movie/now_playing?language=en-US&page=${page}`);
 
-      if (response.ok) {
-        const data = await response.json();
-        return res.json({
-          source: "tmdb",
-          results: normalizeTMDBSearchResults(data),
-        });
+        if (response.ok) {
+          const data = await response.json();
+          const latest = filterAndSortLatestReleases(normalizeTMDBSearchResults(data));
+          if (latest.length > 0) {
+            return res.json({
+              source: "tmdb",
+              results: latest,
+            });
+          }
+        }
+      } catch (e) {
+        console.warn("TMDB new-releases fallback:", e.message);
       }
+    }
+
+    const omdbLatest = await getOmdbLatestReleasesFallback();
+    if (omdbLatest.length > 0) {
+      return res.json({
+        source: "omdb",
+        results: omdbLatest,
+      });
     }
 
     return res.status(503).json({
@@ -1256,6 +1585,81 @@ app.get(["/api/movie/:id", "/api/tv/:id", "/api/title/:id"], async (req, res) =>
     error:
       "Invalid movie ID. Expected an IMDb ID such as tt0468569 or a numeric TMDB ID.",
   });
+});
+
+// ============================================================
+// RATINGS COMPARISON ENRICHMENT (OMDb: IMDb, Rotten Tomatoes, Metacritic)
+// ============================================================
+
+const ratingsCache = new Map();
+
+app.get("/api/ratings", async (req, res) => {
+  try {
+    const title = String(req.query.title || "").trim();
+    const year = String(req.query.year || "").trim();
+    const imdbId = String(req.query.imdbId || "").trim();
+
+    if (!title && !imdbId) {
+      return res.json({ Ratings: [], imdbRating: null, Metascore: null });
+    }
+
+    const cacheKey = imdbId
+      ? `id:${imdbId.toLowerCase()}`
+      : `t:${title.toLowerCase()}|${year}`;
+    if (ratingsCache.has(cacheKey)) {
+      return res.json(ratingsCache.get(cacheKey));
+    }
+
+    if (!hasOMDb()) {
+      return res.json({ Ratings: [], imdbRating: null, Metascore: null });
+    }
+
+    let data = null;
+    if (imdbId && /^tt\d+$/i.test(imdbId)) {
+      const r = await omdbRequest({ i: imdbId });
+      const j = await r.json();
+      if (j.Response === "True") data = j;
+    }
+
+    if (!data && title) {
+      const params = year && /^\d{4}$/.test(year) ? { t: title, y: year } : { t: title };
+      const r = await omdbRequest(params);
+      const j = await r.json();
+      if (j.Response === "True") {
+        data = j;
+      } else if (params.y) {
+        const r2 = await omdbRequest({ t: title });
+        const j2 = await r2.json();
+        if (j2.Response === "True") data = j2;
+      }
+    }
+
+    const result = {
+      Ratings: Array.isArray(data?.Ratings) ? data.Ratings : [],
+      imdbRating: data?.imdbRating && data.imdbRating !== "N/A" ? data.imdbRating : null,
+      Metascore: data?.Metascore && data.Metascore !== "N/A" ? data.Metascore : null,
+      imdbID: data?.imdbID || imdbId || null,
+      Actors: data?.Actors && data.Actors !== "N/A" ? data.Actors : null,
+      Director: data?.Director && data.Director !== "N/A" ? data.Director : null,
+      Writer: data?.Writer && data.Writer !== "N/A" ? data.Writer : null,
+      Plot: data?.Plot && data.Plot !== "N/A" ? data.Plot : null,
+      Runtime: data?.Runtime && data.Runtime !== "N/A" ? data.Runtime : null,
+      Genre: data?.Genre && data.Genre !== "N/A" ? data.Genre : null,
+      Released: data?.Released && data.Released !== "N/A" ? data.Released : null,
+      Language: data?.Language && data.Language !== "N/A" ? data.Language : null,
+      Rated: data?.Rated && data.Rated !== "N/A" ? data.Rated : null,
+    };
+
+    if (ratingsCache.size >= 500) {
+      const first = ratingsCache.keys().next().value;
+      ratingsCache.delete(first);
+    }
+    ratingsCache.set(cacheKey, result);
+    res.json(result);
+  } catch (err) {
+    console.warn("RATINGS LOOKUP ERROR:", err.message);
+    res.json({ Ratings: [], imdbRating: null, Metascore: null });
+  }
 });
 
 // ============================================================

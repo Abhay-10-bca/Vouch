@@ -289,7 +289,8 @@ export default function Games() {
               <FaSearch className="games-search-icon" />
               <input
                 type="text"
-                placeholder="Search games (e.g. Elden Ring, Cyberpunk 2077, Zelda)..."
+                aria-label="Search video games"
+                placeholder="Search games (e.g. Elden Ring, Cyberpunk 2077, Zelda)…"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="games-search-input"
@@ -298,6 +299,7 @@ export default function Games() {
                 <button
                   type="button"
                   className="games-clear-btn"
+                  aria-label="Clear game search"
                   onClick={() => setSearchQuery("")}
                 >
                   ✕

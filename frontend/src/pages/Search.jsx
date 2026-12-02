@@ -1,6 +1,6 @@
 import { useEffect, useState, useMemo } from "react";
-import { Link, useSearchParams } from "react-router-dom";
-import { FaExclamationTriangle, FaFilm, FaRedo, FaUndo, FaStar, FaGamepad } from "react-icons/fa";
+import { Link, Navigate, useSearchParams } from "react-router-dom";
+import { FaExclamationTriangle, FaFilm, FaRedo, FaStar, FaGamepad } from "react-icons/fa";
 import Navbar from "../components/Navbar";
 import SearchBar from "../components/SearchBar";
 import AnimationLoader from "../components/AnimationLoader";
@@ -24,8 +24,6 @@ const POPULAR_SUGGESTIONS = [
   "Parasite",
   "The Matrix",
 ];
-
-const QUICK_GENRES = ["All", "Action", "Sci-Fi", "Drama", "Comedy", "Horror"];
 
 function getPosterUrl(movie) {
   const p =
@@ -102,7 +100,16 @@ function Search() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [sortBy, setSortBy] = useState("relevance"); // "relevance" | "rating" | "year"
-  const [selectedGenre, setSelectedGenre] = useState("All");
+  const [brokenImages, setBrokenImages] = useState(() => new Set());
+
+  const markImageBroken = (key) => {
+    setBrokenImages((prev) => {
+      if (prev.has(key)) return prev;
+      const next = new Set(prev);
+      next.add(key);
+      return next;
+    });
+  };
 
   useEffect(() => {
     setInputVal(currentQuery);
@@ -180,23 +187,9 @@ function Search() {
     setSearchParams(nextParams);
   };
 
-  // Filter & Sort Results
+  // Sort Results
   const filteredAndSortedResults = useMemo(() => {
     let list = [...results];
-
-    // Filter by genre if applied
-    if (selectedGenre !== "All") {
-      const gLower = selectedGenre.toLowerCase();
-      list = list.filter((m) => {
-        if (Array.isArray(m.genres)) {
-          return m.genres.some((g) => g.toLowerCase().includes(gLower));
-        }
-        if (typeof m.Genre === "string") {
-          return m.Genre.toLowerCase().includes(gLower);
-        }
-        return true;
-      });
-    }
 
     // Sort
     if (sortBy === "rating") {
@@ -214,7 +207,11 @@ function Search() {
     }
 
     return list;
-  }, [results, selectedGenre, sortBy]);
+  }, [results, sortBy]);
+
+  if (!currentQuery.trim()) {
+    return <Navigate to={searchType === "games" ? "/games" : "/movies"} replace />;
+  }
 
   return (
     <div className="site">
@@ -315,20 +312,7 @@ function Search() {
 
         {/* CONTROLS (Only visible if searching or has results) */}
         {currentQuery && results.length > 0 && !loading && (
-          <section className="search-controls-bar">
-            <div className="search-filter-pills">
-              {QUICK_GENRES.map((genre) => (
-                <button
-                  key={genre}
-                  type="button"
-                  className={`genre-filter-pill ${selectedGenre === genre ? "active" : ""}`}
-                  onClick={() => setSelectedGenre(genre)}
-                >
-                  {genre}
-                </button>
-              ))}
-            </div>
-
+          <section className="search-controls-bar" style={{ justifyContent: "flex-end" }}>
             <div className="search-sort-wrap">
               <label htmlFor="search-sort">Sort by:</label>
               <select
@@ -437,23 +421,6 @@ function Search() {
               </span>
             </div>
 
-            {filteredAndSortedResults.length === 0 ? (
-              <div className="search-status-card empty">
-                <div className="status-icon-badge empty-badge">
-                  <FaUndo />
-                </div>
-                <h3>No results in {selectedGenre}</h3>
-                <p>No results found for genre "{selectedGenre}".</p>
-                <button
-                  type="button"
-                  className="status-btn"
-                  onClick={() => setSelectedGenre("All")}
-                >
-                  <FaUndo className="btn-icon" />
-                  <span>Reset Genre Filter</span>
-                </button>
-              </div>
-            ) : (
               <div className="movie-grid">
                 {filteredAndSortedResults.map((item) => {
                   if (searchType === "games") {
@@ -469,8 +436,13 @@ function Search() {
                         key={`game-${item.id}`}
                       >
                         <div className="movie-image">
-                          {poster ? (
-                            <img src={poster} alt={title} loading="lazy" />
+                          {poster && !brokenImages.has(`game-${item.id}`) ? (
+                            <img
+                              src={poster}
+                              alt={title}
+                              loading="lazy"
+                              onError={() => markImageBroken(`game-${item.id}`)}
+                            />
                           ) : (
                             <div className="movie-card-placeholder">
                               <FaGamepad className="placeholder-icon" style={{ fontSize: "28px", opacity: 0.6, marginBottom: "6px" }} />
@@ -528,6 +500,7 @@ function Search() {
                     <Link
                       to={getTitleUrl(movie)}
                       state={{
+                        prefillMovie: movie,
                         fromSearch: currentQuery
                           ? `/search?q=${encodeURIComponent(currentQuery)}`
                           : "/search",
@@ -537,11 +510,12 @@ function Search() {
                       key={`${movie.source || "movie"}-${movieId}`}
                     >
                       <div className="movie-image">
-                        {poster ? (
+                        {poster && !brokenImages.has(`movie-${movieId}`) ? (
                           <img
                             src={poster}
                             alt={title}
                             loading="lazy"
+                            onError={() => markImageBroken(`movie-${movieId}`)}
                           />
                         ) : (
                           <div className="movie-card-placeholder">
@@ -583,7 +557,6 @@ function Search() {
                   );
                 })}
               </div>
-            )}
           </section>
         )}
 

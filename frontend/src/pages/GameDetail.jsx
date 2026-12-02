@@ -26,6 +26,15 @@ import {
   FaTiktok,
   FaGlobe,
   FaPlay,
+  FaTimes,
+  FaChevronLeft,
+  FaChevronRight,
+  FaExpand,
+  FaEye,
+  FaHeart,
+  FaRegHeart,
+  FaPen,
+  FaTrash,
 } from "react-icons/fa";
 import {
   SiEpicgames,
@@ -37,10 +46,20 @@ import {
 } from "react-icons/si";
 import Navbar from "../components/Navbar";
 import AnimationLoader from "../components/AnimationLoader";
+import ConfirmModal from "../components/ConfirmModal";
+import UndoToast from "../components/UndoToast";
 import { getGameDetails } from "../api/igdb";
 import { supabase } from "../lib/supabase";
 import { useAuthModal } from "../context/AuthModalContext";
 import { extractPosterAccentColor, setGlobalScrollbarColor } from "../utils/posterColor";
+import {
+  getMediaListStatus,
+  addToMediaList,
+  removeFromMediaList,
+  getMediaReviews,
+  upsertMediaReview,
+  deleteMediaReview,
+} from "../lib/vouchSupabase";
 import "./GameDetail.css";
 
 function getWebsiteMeta(url, category) {
@@ -85,12 +104,32 @@ export default function GameDetail() {
   const [error, setError] = useState(null);
 
   // User interaction states
-  const [userRating, setUserRating] = useState(0);
+  const [currentUser, setCurrentUser] = useState(null);
+  const [userRating, setUserRating] = useState(8);
+  const [reviewTitle, setReviewTitle] = useState("");
   const [reviewText, setReviewText] = useState("");
   const [reviews, setReviews] = useState([]);
   const [inWishlist, setInWishlist] = useState(false);
+  const [inWatched, setInWatched] = useState(false);
+  const [inFavorites, setInFavorites] = useState(false);
+  const [listBusy, setListBusy] = useState(false);
   const [submittingReview, setSubmittingReview] = useState(false);
+  const [reviewFeedback, setReviewFeedback] = useState("");
+  const [confirmDeleteReview, setConfirmDeleteReview] = useState(null);
+  const [deletingReview, setDeletingReview] = useState(false);
+  const [toast, setToast] = useState(null);
+  const toastTimerRef = useRef(null);
+
+  const showGameToast = (msg, options = {}) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    const payload = options?.onUndo ? { message: msg, ...options } : msg;
+    setToast(payload);
+    toastTimerRef.current = setTimeout(() => {
+      setToast(null);
+    }, options?.onUndo ? 6000 : 2800);
+  };
   const [activeMediaTab, setActiveMediaTab] = useState("screenshots"); // 'screenshots' | 'artworks'
+  const [lightboxMedia, setLightboxMedia] = useState(null); // { tab: 'screenshots' | 'artworks', index: number } | null
 
   // Background trailer states
   const [bgTrailerId, setBgTrailerId] = useState(null);
@@ -100,6 +139,38 @@ export default function GameDetail() {
   const [bgTrailerMuted, setBgTrailerMuted] = useState(true);
   const trailerIframeRef = useRef(null);
   const trailerReadyTimerRef = useRef(null);
+
+  const lightboxItems = lightboxMedia
+    ? (lightboxMedia.tab === "screenshots" ? game?.screenshots : game?.artworks) || []
+    : [];
+
+  useEffect(() => {
+    if (!lightboxMedia) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    const handleKeyDown = (e) => {
+      if (e.key === "Escape") {
+        setLightboxMedia(null);
+      } else if (e.key === "ArrowRight" && lightboxItems.length > 1) {
+        setLightboxMedia((prev) =>
+          prev ? { ...prev, index: (prev.index + 1) % lightboxItems.length } : null
+        );
+      } else if (e.key === "ArrowLeft" && lightboxItems.length > 1) {
+        setLightboxMedia((prev) =>
+          prev
+            ? { ...prev, index: (prev.index - 1 + lightboxItems.length) % lightboxItems.length }
+            : null
+        );
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [lightboxMedia, lightboxItems.length]);
 
   useEffect(() => {
     let isMounted = true;
@@ -267,92 +338,266 @@ export default function GameDetail() {
     };
   }, [game?.cover, game?.image]);
 
-  // Load reviews from Supabase
+  // Sync Supabase auth user
   useEffect(() => {
-    async function loadReviews() {
-      if (!id) return;
+    let mounted = true;
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (mounted) setCurrentUser(session?.user ?? null);
+    });
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (mounted) setCurrentUser(session?.user ?? null);
+    });
+    return () => {
+      mounted = false;
+      subscription?.unsubscribe();
+    };
+  }, []);
+
+  // Load game reviews and user's list state from Supabase
+  useEffect(() => {
+    let cancelled = false;
+    const targetId = String(game?.id || id || "");
+    if (!targetId) return;
+
+    async function loadReviewsAndLists() {
       try {
-        const { data, error: err } = await supabase
-          .from("game_reviews")
-          .select("*")
-          .eq("game_id", String(id))
-          .order("created_at", { ascending: false });
-
-        if (!err && data) {
-          setReviews(data);
+        const fetchedReviews = await getMediaReviews(targetId, "game");
+        if (!cancelled) {
+          setReviews(fetchedReviews);
+          const own = currentUser
+            ? fetchedReviews.find((r) => r.userId === currentUser.id)
+            : null;
+          if (own) {
+            setUserRating(Number(own.rating ?? 8));
+            setReviewTitle(own.title || "");
+            setReviewText(own.text || "");
+          }
         }
-      } catch {
-        // Silent fallback
+      } catch (err) {
+        console.error("Failed to load game reviews:", err);
       }
-    }
-    loadReviews();
-  }, [id]);
 
-  const handleReviewSubmit = async (e) => {
-    e.preventDefault();
-    if (!reviewText.trim()) return;
-
-    setSubmittingReview(true);
-    try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) {
-        openLogin();
-        setSubmittingReview(false);
+      if (!currentUser) {
+        if (!cancelled) {
+          setInWishlist(false);
+          setInWatched(false);
+          setInFavorites(false);
+        }
         return;
       }
 
-      const newReview = {
-        user_id: user.id,
-        game_id: String(game.id),
-        game_title: game.name,
-        rating: userRating || 8.0,
-        review_text: reviewText.trim(),
-      };
-
-      const { data, error: insertError } = await supabase
-        .from("game_reviews")
-        .insert([newReview])
-        .select();
-
-      if (!insertError && data) {
-        setReviews([data[0], ...reviews]);
-        setReviewText("");
-      } else {
-        // Optimistic UI fallback
-        setReviews([
-          {
-            id: Date.now(),
-            game_id: String(game.id),
-            game_title: game.name,
-            rating: userRating || 8.0,
-            review_text: reviewText.trim(),
-            created_at: new Date().toISOString(),
-          },
-          ...reviews,
-        ]);
-        setReviewText("");
+      try {
+        const status = await getMediaListStatus(currentUser.id, targetId, "game");
+        if (!cancelled) {
+          setInWishlist(status.watchlist);
+          setInWatched(status.watched);
+          setInFavorites(status.favorites);
+        }
+      } catch (err) {
+        console.error("Failed to load game list status:", err);
       }
-    } catch {
-      // Local fallback
-      setReviews([
-        {
-          id: Date.now(),
-          game_id: String(game.id),
-          game_title: game.name,
-          rating: userRating || 8.0,
-          review_text: reviewText.trim(),
-          created_at: new Date().toISOString(),
-        },
-        ...reviews,
-      ]);
-      setReviewText("");
+    }
+
+    loadReviewsAndLists();
+    return () => {
+      cancelled = true;
+    };
+  }, [id, game?.id, currentUser]);
+
+  const myExistingReview = currentUser
+    ? reviews.find((r) => r.userId === currentUser.id)
+    : null;
+
+  const handleReviewSubmit = async (e) => {
+    e.preventDefault();
+    setReviewFeedback("");
+
+    if (!currentUser) {
+      openLogin();
+      return;
+    }
+
+    setSubmittingReview(true);
+    try {
+      const saved = await upsertMediaReview({
+        userId: currentUser.id,
+        mediaId: String(game.id),
+        mediaType: "game",
+        movieTitle: game.name,
+        rating: userRating,
+        title: reviewTitle,
+        reviewText,
+      });
+
+      setReviews((prev) => {
+        const exists = prev.some((r) => r.id === saved.id || r.userId === currentUser.id);
+        if (exists) {
+          return prev.map((r) =>
+            r.id === saved.id || r.userId === currentUser.id ? saved : r
+          );
+        }
+        return [saved, ...prev];
+      });
+      setReviewFeedback(myExistingReview ? "Review updated!" : "Review posted!");
+    } catch (err) {
+      setReviewFeedback(err.message || "Could not save your review.");
     } finally {
       setSubmittingReview(false);
     }
   };
 
-  const toggleWishlist = async () => {
-    setInWishlist(!inWishlist);
+  const requestDeleteOwnReview = (review) => {
+    if (!currentUser) {
+      openLogin();
+      return;
+    }
+    if (review) setConfirmDeleteReview(review);
+  };
+
+  const executeDeleteOwnReview = async () => {
+    if (!currentUser || !confirmDeleteReview) return;
+    const deletedSnapshot = { ...confirmDeleteReview };
+    setDeletingReview(true);
+    try {
+      await deleteMediaReview({ userId: currentUser.id, reviewId: deletedSnapshot.id });
+      setReviews((prev) => prev.filter((r) => r.id !== deletedSnapshot.id));
+      setUserRating(8);
+      setReviewTitle("");
+      setReviewText("");
+      setConfirmDeleteReview(null);
+      setReviewFeedback("Review deleted.");
+
+      showGameToast("Review deleted", {
+        onUndo: async () => {
+          try {
+            const restored = await upsertMediaReview({
+              userId: currentUser.id,
+              mediaId: String(game.id),
+              mediaType: "game",
+              movieTitle: game.name,
+              rating: deletedSnapshot.rating,
+              title: deletedSnapshot.title,
+              reviewText: deletedSnapshot.text || deletedSnapshot.review_text || "",
+            });
+            setReviews((prev) => [
+              restored,
+              ...prev.filter((r) => r.userId !== currentUser.id),
+            ]);
+            setUserRating(Number(restored.rating ?? 8));
+            setReviewTitle(restored.title || "");
+            setReviewText(restored.text || "");
+            setReviewFeedback("Review restored!");
+            showGameToast("Review restored");
+          } catch (err) {
+            showGameToast(err.message || "Could not restore review");
+          }
+        },
+      });
+    } catch (err) {
+      setReviewFeedback(err.message || "Could not delete review.");
+    } finally {
+      setDeletingReview(false);
+    }
+  };
+
+  const buildGameListPayload = () => ({
+    id: String(game.id),
+    title: game.name,
+    year: game.year || "",
+    poster: game.cover || game.image || null,
+    rating: game.rating || game.aggregated_rating || null,
+    url: `/game/${game.id}`,
+  });
+
+  const toggleGameList = async (listType) => {
+    if (!game || listBusy) return;
+    if (!currentUser) {
+      openLogin();
+      return;
+    }
+
+    const mediaId = String(game.id);
+    const current =
+      listType === "watchlist"
+        ? inWishlist
+        : listType === "watched"
+        ? inWatched
+        : inFavorites;
+    const nextState = !current;
+
+    const applyState = (type, val) => {
+      if (type === "watchlist") setInWishlist(val);
+      if (type === "watched") setInWatched(val);
+      if (type === "favorites") setInFavorites(val);
+    };
+
+    setListBusy(true);
+    applyState(listType, nextState);
+
+    try {
+      if (nextState) {
+        await addToMediaList({
+          userId: currentUser.id,
+          mediaId,
+          mediaType: "game",
+          listType,
+          movieData: buildGameListPayload(),
+        });
+        if (listType === "watched" && inWishlist) {
+          await removeFromMediaList({
+            userId: currentUser.id,
+            mediaId,
+            mediaType: "game",
+            listType: "watchlist",
+          });
+          setInWishlist(false);
+          showGameToast("Moved to Played");
+        } else {
+          const label =
+            listType === "watchlist"
+              ? "Watchlist"
+              : listType === "watched"
+              ? "Played"
+              : "Favourites";
+          showGameToast(`Added to ${label}`);
+        }
+      } else {
+        await removeFromMediaList({
+          userId: currentUser.id,
+          mediaId,
+          mediaType: "game",
+          listType,
+        });
+        const label =
+          listType === "watchlist"
+            ? "Watchlist"
+            : listType === "watched"
+            ? "Played"
+            : "Favourites";
+        showGameToast(`Removed from ${label}`, {
+          onUndo: async () => {
+            applyState(listType, true);
+            try {
+              await addToMediaList({
+                userId: currentUser.id,
+                mediaId,
+                mediaType: "game",
+                listType,
+                movieData: buildGameListPayload(),
+              });
+              showGameToast(`Restored to ${label}`);
+            } catch {
+              applyState(listType, false);
+            }
+          },
+        });
+      }
+    } catch (err) {
+      applyState(listType, current);
+      setReviewFeedback(err.message || "Could not update list.");
+    } finally {
+      setListBusy(false);
+    }
   };
 
   if (loading) {
@@ -518,19 +763,52 @@ export default function GameDetail() {
               </div>
 
               {/* ACTION BUTTONS */}
-              <div className="game-actions-row">
+              <div className="game-actions-row" style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
                 <button
                   type="button"
                   className={`wishlist-btn ${inWishlist ? "active" : ""}`}
-                  onClick={toggleWishlist}
+                  onClick={() => toggleGameList("watchlist")}
+                  disabled={listBusy}
                 >
                   {inWishlist ? (
                     <>
-                      <FaCheck /> Saved to Wishlist
+                      <FaCheck /> In Watchlist
                     </>
                   ) : (
                     <>
-                      <FaBookmark /> Add to Wishlist
+                      <FaBookmark /> Add to Watchlist
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  className={`wishlist-btn ${inWatched ? "active" : ""}`}
+                  onClick={() => toggleGameList("watched")}
+                  disabled={listBusy}
+                >
+                  {inWatched ? (
+                    <>
+                      <FaCheck /> Played
+                    </>
+                  ) : (
+                    <>
+                      <FaEye /> Mark Played
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  className={`wishlist-btn ${inFavorites ? "active" : ""}`}
+                  onClick={() => toggleGameList("favorites")}
+                  disabled={listBusy}
+                >
+                  {inFavorites ? (
+                    <>
+                      <FaHeart style={{ color: "#ef4444" }} /> Favourited
+                    </>
+                  ) : (
+                    <>
+                      <FaRegHeart /> Add to Favourites
                     </>
                   )}
                 </button>
@@ -618,14 +896,32 @@ export default function GameDetail() {
                 <div className="game-media-gallery">
                   {activeMediaTab === "screenshots"
                     ? game.screenshots.map((s, idx) => (
-                        <div key={idx} className="gallery-item">
+                        <button
+                          key={idx}
+                          type="button"
+                          className="gallery-item"
+                          onClick={() => setLightboxMedia({ tab: "screenshots", index: idx })}
+                          aria-label={`View ${game.name} screenshot ${idx + 1} of ${game.screenshots.length}`}
+                        >
                           <img src={s.big || s.huge} alt={`${game.name} screenshot ${idx + 1}`} loading="lazy" />
-                        </div>
+                          <span className="gallery-item-overlay" aria-hidden="true">
+                            <FaExpand />
+                          </span>
+                        </button>
                       ))
                     : game.artworks.map((a, idx) => (
-                        <div key={idx} className="gallery-item">
+                        <button
+                          key={idx}
+                          type="button"
+                          className="gallery-item"
+                          onClick={() => setLightboxMedia({ tab: "artworks", index: idx })}
+                          aria-label={`View ${game.name} artwork ${idx + 1} of ${game.artworks.length}`}
+                        >
                           <img src={a.big} alt={`${game.name} artwork ${idx + 1}`} loading="lazy" />
-                        </div>
+                          <span className="gallery-item-overlay" aria-hidden="true">
+                            <FaExpand />
+                          </span>
+                        </button>
                       ))}
                 </div>
               </section>
@@ -635,12 +931,12 @@ export default function GameDetail() {
             <section className="game-section reviews-section">
               <h2 className="section-title">Community Vouch Reviews</h2>
 
-              {/* WRITE REVIEW FORM */}
+              {/* WRITE / EDIT REVIEW FORM */}
               <form className="game-review-form" onSubmit={handleReviewSubmit}>
                 <div className="review-rating-picker">
-                  <label>Your Score:</label>
+                  <label>Your Score (0–10): <strong>{userRating}/10</strong></label>
                   <div className="rating-buttons">
-                    {[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].reverse().map((num) => (
+                    {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((num) => (
                       <button
                         key={num}
                         type="button"
@@ -653,22 +949,53 @@ export default function GameDetail() {
                   </div>
                 </div>
 
+                <input
+                  type="text"
+                  className="review-textarea"
+                  style={{ minHeight: "auto", marginBottom: "10px", padding: "10px 14px" }}
+                  placeholder="Review headline (optional)"
+                  value={reviewTitle}
+                  onChange={(e) => setReviewTitle(e.target.value)}
+                />
+
                 <textarea
                   className="review-textarea"
-                  placeholder={`Write your honest review and verdict for ${game.name}...`}
+                  placeholder={`Write your honest review and verdict for ${game.name} (optional — leave blank to submit rating only)...`}
                   value={reviewText}
                   onChange={(e) => setReviewText(e.target.value)}
                   rows={4}
-                  required
                 />
 
-                <button
-                  type="submit"
-                  className="submit-review-btn"
-                  disabled={submittingReview}
-                >
-                  {submittingReview ? "Submitting..." : "Post Review"}
-                </button>
+                {reviewFeedback && (
+                  <p style={{ margin: "8px 0 0", fontSize: "13px", color: "#c4b5fd" }}>
+                    {reviewFeedback}
+                  </p>
+                )}
+
+                <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap", marginTop: "12px" }}>
+                  <button
+                    type="submit"
+                    className="submit-review-btn"
+                    style={{ marginTop: 0 }}
+                    disabled={submittingReview}
+                  >
+                    {submittingReview
+                      ? "Saving..."
+                      : myExistingReview
+                      ? "Update Review"
+                      : "Post Review"}
+                  </button>
+                  {myExistingReview && (
+                    <button
+                      type="button"
+                      className="wishlist-btn"
+                      onClick={() => requestDeleteOwnReview(myExistingReview)}
+                      style={{ color: "#f87171", borderColor: "rgba(248,113,113,0.35)" }}
+                    >
+                      <FaTrash /> Delete My Review
+                    </button>
+                  )}
+                </div>
               </form>
 
               {/* REVIEWS LIST */}
@@ -676,17 +1003,53 @@ export default function GameDetail() {
                 {reviews.length === 0 ? (
                   <p className="no-reviews-note">No community reviews yet. Be the first to vouch for {game.name}!</p>
                 ) : (
-                  reviews.map((rev) => (
-                    <div key={rev.id} className="game-review-card">
-                      <div className="review-card-header">
-                        <span className="reviewer-tag">Vouch Cinephile / Gamer</span>
-                        <div className="review-card-rating">
-                          <FaStar className="star-icon" /> {rev.rating} / 10
+                  reviews.map((rev) => {
+                    const isOwn = Boolean(currentUser && rev.userId === currentUser.id);
+                    return (
+                      <div key={rev.id} className="game-review-card">
+                        <div className="review-card-header">
+                          <span className="reviewer-tag">
+                            {rev.name || "Vouch Member"}
+                            {rev.username ? ` (@${rev.username})` : ""}
+                          </span>
+                          <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                            <div className="review-card-rating">
+                              <FaStar className="star-icon" /> {rev.rating} / 10
+                            </div>
+                            {isOwn && (
+                              <button
+                                type="button"
+                                onClick={() => requestDeleteOwnReview(rev)}
+                                title="Delete review"
+                                aria-label="Delete review"
+                                style={{
+                                  background: "transparent",
+                                  border: "none",
+                                  color: "#f87171",
+                                  cursor: "pointer",
+                                  padding: "4px",
+                                }}
+                              >
+                                <FaTrash style={{ fontSize: "12px" }} />
+                              </button>
+                            )}
+                          </div>
                         </div>
+                        {rev.title && (
+                          <h4 style={{ margin: "6px 0 4px", fontSize: "15px", color: "#f8fafc" }}>
+                            {rev.title}
+                          </h4>
+                        )}
+                        {rev.text || rev.review_text ? (
+                          <p className="review-card-text">{rev.text || rev.review_text}</p>
+                        ) : (
+                          <p className="review-card-text" style={{ opacity: 0.6, fontStyle: "italic" }}>
+                            Rated {rev.rating}/10 without written review.
+                          </p>
+                        )}
                       </div>
-                      <p className="review-card-text">{rev.review_text}</p>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             </section>
@@ -829,6 +1192,100 @@ export default function GameDetail() {
           </aside>
         </div>
       </div>
+
+      {/* MEDIA LIGHTBOX MODAL */}
+      {lightboxMedia && lightboxItems[lightboxMedia.index] && (
+        <div
+          className="game-lightbox-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${game.name} ${lightboxMedia.tab === "screenshots" ? "Screenshot" : "Artwork"} viewer`}
+          onClick={() => setLightboxMedia(null)}
+        >
+          <div className="game-lightbox-shell" onClick={(e) => e.stopPropagation()}>
+            <div className="game-lightbox-topbar">
+              <div className="game-lightbox-meta">
+                <span className="game-lightbox-badge">
+                  {lightboxMedia.tab === "screenshots" ? "Screenshot" : "Artwork"}
+                </span>
+                <span className="game-lightbox-title">{game.name}</span>
+                <span className="game-lightbox-counter">
+                  {lightboxMedia.index + 1} / {lightboxItems.length}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="game-lightbox-close"
+                onClick={() => setLightboxMedia(null)}
+                aria-label="Close viewer"
+              >
+                <FaTimes />
+              </button>
+            </div>
+
+            <div className="game-lightbox-stage">
+              {lightboxItems.length > 1 && (
+                <button
+                  type="button"
+                  className="game-lightbox-nav game-lightbox-prev"
+                  onClick={() =>
+                    setLightboxMedia((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            index: (prev.index - 1 + lightboxItems.length) % lightboxItems.length,
+                          }
+                        : null
+                    )
+                  }
+                  aria-label="Previous image"
+                >
+                  <FaChevronLeft />
+                </button>
+              )}
+
+              <img
+                src={
+                  lightboxItems[lightboxMedia.index].huge ||
+                  lightboxItems[lightboxMedia.index].big ||
+                  lightboxItems[lightboxMedia.index].thumb
+                }
+                alt={`${game.name} ${lightboxMedia.tab === "screenshots" ? "screenshot" : "artwork"} ${lightboxMedia.index + 1}`}
+                className="game-lightbox-img"
+              />
+
+              {lightboxItems.length > 1 && (
+                <button
+                  type="button"
+                  className="game-lightbox-nav game-lightbox-next"
+                  onClick={() =>
+                    setLightboxMedia((prev) =>
+                      prev
+                        ? { ...prev, index: (prev.index + 1) % lightboxItems.length }
+                        : null
+                    )
+                  }
+                  aria-label="Next image"
+                >
+                  <FaChevronRight />
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      <ConfirmModal
+        isOpen={Boolean(confirmDeleteReview)}
+        title="Delete Review"
+        message={`Are you sure you want to delete your ${confirmDeleteReview?.rating ?? ""}/10 review for "${game.name}"?`}
+        confirmLabel="Delete Review"
+        loading={deletingReview}
+        onCancel={() => setConfirmDeleteReview(null)}
+        onConfirm={executeDeleteOwnReview}
+      />
+
+      <UndoToast toast={toast} onDismiss={() => setToast(null)} />
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { Link, useParams, useNavigate, useLocation } from "react-router-dom";
 import {
   FaStar,
@@ -23,11 +23,15 @@ import {
   FaArrowRight,
   FaTv,
   FaAmazon,
+  FaPen,
+  FaTrash,
 } from "react-icons/fa";
 import { SiImdb, SiNetflix, SiAppletv, SiMax } from "react-icons/si";
 import Navbar from "../components/Navbar";
 import AnimationLoader from "../components/AnimationLoader";
 import MovieShelf from "../components/MovieShelf";
+import ConfirmModal from "../components/ConfirmModal";
+import UndoToast from "../components/UndoToast";
 import {
   getMovieDetails,
   getTMDBImageUrl,
@@ -38,11 +42,17 @@ import {
 import { getShelvesForMovie, getCuratedMovieSeries, CURATED_SHELVES } from "../data/shelfData";
 import { slugify, getTitleUrl } from "../utils/slug";
 import { extractPosterAccentColor, setGlobalScrollbarColor } from "../utils/posterColor";
-import "./Product.css";
+import { supabase } from "../lib/supabase";
+import { useAuthModal } from "../context/AuthModalContext";
 import {
-  getMovieReviews,
-  createMovieReview,
-} from "../lib/api";
+  getMediaListStatus,
+  addToMediaList,
+  removeFromMediaList,
+  getMediaReviews,
+  upsertMediaReview,
+  deleteMediaReview,
+} from "../lib/vouchSupabase";
+import "./Product.css";
 
 const VERIFIED_TRAILERS = {
   "550": "SUXWAEX2jlg",
@@ -368,10 +378,14 @@ function getYear(movie) {
 function getRating(movie) {
   if (movie?.imdbRating && movie.imdbRating !== "N/A") {
     const r = Number(movie.imdbRating);
-    if (!Number.isNaN(r)) return r;
+    if (!Number.isNaN(r) && r > 0) return r;
   }
   if (movie?.vote_average !== undefined && movie?.vote_average !== null) {
     const r = Number(movie.vote_average);
+    if (!Number.isNaN(r) && r > 0) return r;
+  }
+  if (movie?.rating !== undefined && movie?.rating !== null && movie.rating !== "—") {
+    const r = Number(movie.rating);
     if (!Number.isNaN(r) && r > 0) return r;
   }
   return null;
@@ -647,16 +661,40 @@ function Product() {
 
   // Review modal state
   const [showReviewModal, setShowReviewModal] = useState(false);
-  const [modalRating, setModalRating] = useState(5);
+  const [posterAccent, setPosterAccent] = useState(null);
+  const [currentUser, setCurrentUser] = useState(null);
+  const [listBusy, setListBusy] = useState(false);
+  const [reviewSubmitting, setReviewSubmitting] = useState(false);
+  const [confirmDeleteReview, setConfirmDeleteReview] = useState(null);
+  const [deletingReview, setDeletingReview] = useState(false);
+  const toastTimerRef = useRef(null);
+  const [modalRating, setModalRating] = useState(8);
   const [modalTitle, setModalTitle] = useState("");
   const [modalText, setModalText] = useState("");
-  const [modalAuthor, setModalAuthor] = useState("");
+  const { openLogin } = useAuthModal();
 
-  const showToastNotification = (msg) => {
-    setToast(msg);
-    setTimeout(() => {
+  // Keep Supabase auth state synced
+  useEffect(() => {
+    let mounted = true;
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (mounted) setCurrentUser(session?.user ?? null);
+    });
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (mounted) setCurrentUser(session?.user ?? null);
+    });
+    return () => {
+      mounted = false;
+      subscription?.unsubscribe();
+    };
+  }, []);
+
+  const showToastNotification = (msg, options = {}) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    const payload = options?.onUndo ? { message: msg, ...options } : msg;
+    setToast(payload);
+    toastTimerRef.current = setTimeout(() => {
       setToast(null);
-    }, 2800);
+    }, options?.onUndo ? 6000 : 2800);
   };
 
   // Sync user watchlist, watched, favorite, and real reviews
@@ -665,32 +703,32 @@ useEffect(() => {
   if (!movie) return;
 
   const movieId = String(movie.id || movie.imdbID || "");
-  const movieSlug = slugify(movie.title || movie.name || rawIdentifier || "");
-
-  try {
-    const watchlist = JSON.parse(localStorage.getItem("vouch_watchlist") || "[]");
-    setIsSavedInWatchlist(
-      watchlist.some(
-        (item) =>
-          String(item.id || item.imdbID) === movieId ||
-          (movieSlug && slugify(item.title || item.name) === movieSlug)
-      )
-    );
-
-    const watched = JSON.parse(localStorage.getItem("vouch_watched") || "[]");
-    setIsWatched(watched.includes(movieId) || watched.includes(movieSlug));
-
-    const favorites = JSON.parse(localStorage.getItem("vouch_favorites") || "[]");
-    setIsFavorite(favorites.includes(movieId) || favorites.includes(movieSlug));
-  } catch (error) {
-    console.error("Could not load saved movie lists:", error);
-  }
-
   let cancelled = false;
+
+  const loadListStatus = async () => {
+    if (!currentUser) {
+      if (!cancelled) {
+        setIsSavedInWatchlist(false);
+        setIsWatched(false);
+        setIsFavorite(false);
+      }
+      return;
+    }
+    try {
+      const status = await getMediaListStatus(currentUser.id, movieId, "movie");
+      if (!cancelled) {
+        setIsSavedInWatchlist(status.watchlist);
+        setIsWatched(status.watched);
+        setIsFavorite(status.favorites);
+      }
+    } catch (error) {
+      console.error("Could not load saved movie lists:", error);
+    }
+  };
 
   const loadReviews = async () => {
     try {
-      const reviews = await getMovieReviews(movieId);
+      const reviews = await getMediaReviews(movieId, "movie");
       if (!cancelled) setReviewsList(reviews);
     } catch (error) {
       console.error("Failed to load movie reviews:", error);
@@ -698,11 +736,15 @@ useEffect(() => {
     }
   };
 
+  loadListStatus();
   loadReviews();
 
   // Refresh when the user returns to this page
   const handleVisibilityChange = () => {
-    if (document.visibilityState === "visible") loadReviews();
+    if (document.visibilityState === "visible") {
+      loadListStatus();
+      loadReviews();
+    }
   };
 
   window.addEventListener("focus", loadReviews);
@@ -713,7 +755,7 @@ useEffect(() => {
     window.removeEventListener("focus", loadReviews);
     document.removeEventListener("visibilitychange", handleVisibilityChange);
   };
-}, [movie, rawIdentifier]);
+}, [movie, rawIdentifier, currentUser]);
 
   // Handle ESC key to close trailer or review modal
   useEffect(() => {
@@ -748,9 +790,11 @@ useEffect(() => {
         const isTvRoute = location.pathname.startsWith("/tvshow") || location.pathname.startsWith("/tv");
 
         // Resolve slug / name / ID to actionable movie identifier (use prefill ID immediately if present)
+        const prefill = location.state?.prefillMovie || null;
         const resolvedId =
-          location.state?.prefillMovie?.tmdbID ||
-          location.state?.prefillMovie?.id ||
+          prefill?.imdbID ||
+          prefill?.tmdbID ||
+          prefill?.id ||
           (await resolveMovieIdentifier(rawIdentifier));
         let data = null;
         try {
@@ -759,7 +803,10 @@ useEffect(() => {
           console.warn("getMovieDetails fetch error, falling back to curated catalogs:", fetchErr);
         }
 
-        // If backend fetch failed, fall back to curated data so cards always load!
+        // If backend fetch failed, fall back to curated data or prefillMovie so cards always load!
+        if (!data && prefill) {
+          data = { ...prefill, media_type: isTvRoute ? "tv" : (prefill.media_type || prefill.type || "movie") };
+        }
         if (!data) {
           const cleanSlug = slugify(rawIdentifier);
           for (const list of Object.values(CURATED_SHELVES)) {
@@ -835,6 +882,50 @@ useEffect(() => {
         if (!cancelled) {
           setMovie(finalMovie);
 
+          // Enrich Ratings (Rotten Tomatoes, IMDb, Metacritic) & Cast/Metadata from OMDb if missing
+          const hasOmdbRatings = Array.isArray(finalMovie?.Ratings) && finalMovie.Ratings.length > 0;
+          const hasCast =
+            (Array.isArray(finalMovie?.credits?.cast) && finalMovie.credits.cast.length > 0) ||
+            Boolean(finalMovie?.Actors && finalMovie.Actors !== "N/A");
+          if ((!hasOmdbRatings || !hasCast) && finalMovie) {
+            const mTitle = getTitle(finalMovie);
+            const mYear = getYear(finalMovie);
+            const mImdbId = finalMovie.imdbID || finalMovie.imdb_id || "";
+            if ((mTitle && mTitle !== "Untitled") || mImdbId) {
+              fetch(
+                `/api/ratings?title=${encodeURIComponent(mTitle || "")}&year=${encodeURIComponent(
+                  mYear && mYear !== "—" ? mYear : ""
+                )}&imdbId=${encodeURIComponent(mImdbId)}`
+              )
+                .then((r) => (r.ok ? r.json() : null))
+                .then((rData) => {
+                  if (!cancelled && rData) {
+                    setMovie((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            Ratings: rData.Ratings?.length ? rData.Ratings : prev.Ratings,
+                            imdbRating: prev.imdbRating || rData.imdbRating,
+                            Metascore: prev.Metascore || rData.Metascore,
+                            imdbID: prev.imdbID || rData.imdbID,
+                            Actors: prev.Actors || rData.Actors,
+                            Director: prev.Director || rData.Director,
+                            Writer: prev.Writer || rData.Writer,
+                            Plot: prev.Plot || rData.Plot,
+                            Runtime: prev.Runtime || rData.Runtime,
+                            Genre: prev.Genre || rData.Genre,
+                            Released: prev.Released || rData.Released,
+                            Language: prev.Language || rData.Language,
+                            Rated: prev.Rated || rData.Rated,
+                          }
+                        : prev
+                    );
+                  }
+                })
+                .catch(() => {});
+            }
+          }
+
           // Canonical URL upgrade: If visited via numeric ID or legacy /product/:id, upgrade address bar to semantic movie name
           if (typeof window !== "undefined" && finalMovie) {
             const canonicalUrl = getTitleUrl(finalMovie);
@@ -861,74 +952,186 @@ useEffect(() => {
     };
   }, [rawIdentifier]);
 
-  const handleToggleWatchlist = () => {
-    if (!movie) return;
+  const buildMovieListPayload = () => ({
+    id: String(movie.id || movie.imdbID || rawIdentifier),
+    title: getTitle(movie),
+    year: getYear(movie),
+    poster: getPosterUrl(movie),
+    rating: getRating(movie),
+    url: getTitleUrl(movie),
+  });
+
+  const handleToggleWatchlist = async () => {
+    if (!movie || listBusy) return;
+    if (!currentUser) {
+      openLogin();
+      showToastNotification("Please sign in to save to your Watchlist");
+      return;
+    }
     const movieId = String(movie.id || movie.imdbID || rawIdentifier);
+    const nextState = !isSavedInWatchlist;
+    setListBusy(true);
+    setIsSavedInWatchlist(nextState);
     try {
-      const list = JSON.parse(localStorage.getItem("vouch_watchlist") || "[]");
-      let updated;
-      if (isSavedInWatchlist) {
-        updated = list.filter((item) => String(item.id || item.imdbID) !== movieId);
-        setIsSavedInWatchlist(false);
-        showToastNotification("Removed from Watchlist");
-      } else {
-        const itemToSave = {
-          id: movieId,
-          title: getTitle(movie),
-          year: getYear(movie),
-          poster: getPosterUrl(movie),
-          rating: getRating(movie),
-          url: getTitleUrl(movie),
-        };
-        updated = [itemToSave, ...list.filter((item) => String(item.id || item.imdbID) !== movieId)];
-        setIsSavedInWatchlist(true);
+      if (nextState) {
+        await addToMediaList({
+          userId: currentUser.id,
+          mediaId: movieId,
+          mediaType: "movie",
+          listType: "watchlist",
+          movieData: buildMovieListPayload(),
+        });
         showToastNotification("Added to your Watchlist");
+      } else {
+        await removeFromMediaList({
+          userId: currentUser.id,
+          mediaId: movieId,
+          mediaType: "movie",
+          listType: "watchlist",
+        });
+        showToastNotification("Removed from Watchlist", {
+          onUndo: async () => {
+            setIsSavedInWatchlist(true);
+            try {
+              await addToMediaList({
+                userId: currentUser.id,
+                mediaId: movieId,
+                mediaType: "movie",
+                listType: "watchlist",
+                movieData: buildMovieListPayload(),
+              });
+              showToastNotification("Restored to Watchlist");
+            } catch {
+              setIsSavedInWatchlist(false);
+            }
+          },
+        });
       }
-      localStorage.setItem("vouch_watchlist", JSON.stringify(updated));
-    } catch {
-      setIsSavedInWatchlist(!isSavedInWatchlist);
+    } catch (err) {
+      setIsSavedInWatchlist(!nextState);
+      showToastNotification(err.message || "Could not update Watchlist");
+    } finally {
+      setListBusy(false);
     }
   };
 
-  const handleToggleWatched = () => {
-    if (!movie) return;
+  const handleToggleWatched = async () => {
+    if (!movie || listBusy) return;
+    if (!currentUser) {
+      openLogin();
+      showToastNotification("Please sign in to track Watched titles");
+      return;
+    }
     const movieId = String(movie.id || movie.imdbID || rawIdentifier);
+    const nextState = !isWatched;
+    setListBusy(true);
+    setIsWatched(nextState);
     try {
-      const watched = JSON.parse(localStorage.getItem("vouch_watched") || "[]");
-      let updated;
-      if (isWatched) {
-        updated = watched.filter((id) => id !== movieId);
-        setIsWatched(false);
-        showToastNotification("Marked as Unwatched");
+      if (nextState) {
+        await addToMediaList({
+          userId: currentUser.id,
+          mediaId: movieId,
+          mediaType: "movie",
+          listType: "watched",
+          movieData: buildMovieListPayload(),
+        });
+        // If it was in watchlist, move it smoothly to watched
+        if (isSavedInWatchlist) {
+          await removeFromMediaList({
+            userId: currentUser.id,
+            mediaId: movieId,
+            mediaType: "movie",
+            listType: "watchlist",
+          });
+          setIsSavedInWatchlist(false);
+          showToastNotification("Moved to Watched");
+        } else {
+          showToastNotification("Marked as Watched");
+        }
       } else {
-        updated = [...watched, movieId];
-        setIsWatched(true);
-        showToastNotification("Marked as Watched");
+        await removeFromMediaList({
+          userId: currentUser.id,
+          mediaId: movieId,
+          mediaType: "movie",
+          listType: "watched",
+        });
+        showToastNotification("Removed from Watched", {
+          onUndo: async () => {
+            setIsWatched(true);
+            try {
+              await addToMediaList({
+                userId: currentUser.id,
+                mediaId: movieId,
+                mediaType: "movie",
+                listType: "watched",
+                movieData: buildMovieListPayload(),
+              });
+              showToastNotification("Restored to Watched");
+            } catch {
+              setIsWatched(false);
+            }
+          },
+        });
       }
-      localStorage.setItem("vouch_watched", JSON.stringify(updated));
-    } catch {
-      setIsWatched(!isWatched);
+    } catch (err) {
+      setIsWatched(!nextState);
+      showToastNotification(err.message || "Could not update Watched status");
+    } finally {
+      setListBusy(false);
     }
   };
 
-  const handleToggleFavorite = () => {
-    if (!movie) return;
+  const handleToggleFavorite = async () => {
+    if (!movie || listBusy) return;
+    if (!currentUser) {
+      openLogin();
+      showToastNotification("Please sign in to save Favourites");
+      return;
+    }
     const movieId = String(movie.id || movie.imdbID || rawIdentifier);
+    const nextState = !isFavorite;
+    setListBusy(true);
+    setIsFavorite(nextState);
     try {
-      const favs = JSON.parse(localStorage.getItem("vouch_favorites") || "[]");
-      let updated;
-      if (isFavorite) {
-        updated = favs.filter((id) => id !== movieId);
-        setIsFavorite(false);
-        showToastNotification("Removed from Favorites");
+      if (nextState) {
+        await addToMediaList({
+          userId: currentUser.id,
+          mediaId: movieId,
+          mediaType: "movie",
+          listType: "favorites",
+          movieData: buildMovieListPayload(),
+        });
+        showToastNotification("Added to Favourites");
       } else {
-        updated = [...favs, movieId];
-        setIsFavorite(true);
-        showToastNotification("Added to Favorites");
+        await removeFromMediaList({
+          userId: currentUser.id,
+          mediaId: movieId,
+          mediaType: "movie",
+          listType: "favorites",
+        });
+        showToastNotification("Removed from Favourites", {
+          onUndo: async () => {
+            setIsFavorite(true);
+            try {
+              await addToMediaList({
+                userId: currentUser.id,
+                mediaId: movieId,
+                mediaType: "movie",
+                listType: "favorites",
+                movieData: buildMovieListPayload(),
+              });
+              showToastNotification("Restored to Favourites");
+            } catch {
+              setIsFavorite(false);
+            }
+          },
+        });
       }
-      localStorage.setItem("vouch_favorites", JSON.stringify(updated));
-    } catch {
-      setIsFavorite(!isFavorite);
+    } catch (err) {
+      setIsFavorite(!nextState);
+      showToastNotification(err.message || "Could not update Favourites");
+    } finally {
+      setListBusy(false);
     }
   };
 
@@ -940,146 +1143,158 @@ useEffect(() => {
   };
 
   const handleLikeReview = (reviewId) => {
-    setReviewsList((prev) => {
-      const updated = prev.map((r) => {
-        if (r.id === reviewId) {
-          return {
-            ...r,
-            likes: r.isLiked ? r.likes - 1 : r.likes + 1,
-            isLiked: !r.isLiked,
-          };
-        }
-        return r;
-      });
-      if (movie) {
-        const movieId = String(movie.id || movie.imdbID || rawIdentifier);
-        const movieSlug = slugify(movie.title || movie.name || "");
-        try {
-          localStorage.setItem(`vouch_reviews_${movieId}`, JSON.stringify(updated));
-          if (movieSlug && movieSlug !== movieId) {
-            localStorage.setItem(`vouch_reviews_${movieSlug}`, JSON.stringify(updated));
-          }
-        } catch {}
-      }
-      return updated;
-    });
+    setReviewsList((prev) =>
+      prev.map((r) =>
+        r.id === reviewId
+          ? {
+              ...r,
+              likes: r.isLiked ? r.likes - 1 : r.likes + 1,
+              isLiked: !r.isLiked,
+            }
+          : r
+      )
+    );
   };
 
-  
-const handleSubmitReview = async (e) => {
-  e.preventDefault();
+  const myExistingReview = currentUser
+    ? reviewsList.find((r) => r.userId === currentUser.id)
+    : null;
 
-  if (!modalText.trim()) return;
+  const openReviewModal = () => {
+    if (!currentUser) {
+      openLogin();
+      showToastNotification("Please sign in to rate or review");
+      return;
+    }
+    if (myExistingReview) {
+      setModalRating(Number(myExistingReview.rating ?? 8));
+      setModalTitle(myExistingReview.title || "");
+      setModalText(myExistingReview.text || "");
+    } else {
+      setModalRating(8);
+      setModalTitle("");
+      setModalText("");
+    }
+    setShowReviewModal(true);
+  };
 
-  const movieTitle = movie?.title || movie?.name || "Film";
-  const movieId = String(movie?.id || movie?.imdbID || rawIdentifier);
+  const handleSubmitReview = async (e) => {
+    e.preventDefault();
+    if (!currentUser) {
+      openLogin();
+      return;
+    }
+    if (reviewSubmitting) return;
 
-  try {
-    const newReview = await createMovieReview({
-      movieId,
-      movieTitle,
-      rating: modalRating,
-      title: modalTitle.trim() || `${modalRating}-Star Vouch`,
-      text: modalText.trim(),
-      name: modalAuthor.trim() || "Anonymous Cinephile",
-    });
+    const movieTitle = movie?.title || movie?.name || "Film";
+    const movieId = String(movie?.id || movie?.imdbID || rawIdentifier);
 
-    setReviewsList((previous) => [newReview, ...previous]);
+    setReviewSubmitting(true);
+    try {
+      const savedReview = await upsertMediaReview({
+        userId: currentUser.id,
+        mediaId: movieId,
+        mediaType: "movie",
+        movieTitle,
+        rating: modalRating,
+        title: modalTitle,
+        reviewText: modalText,
+      });
 
-    setShowReviewModal(false);
-    setModalTitle("");
-    setModalText("");
-    setModalAuthor("");
-    setModalRating(5);
+      setReviewsList((previous) => {
+        const exists = previous.some((r) => r.id === savedReview.id || r.userId === currentUser.id);
+        if (exists) {
+          return previous.map((r) =>
+            r.id === savedReview.id || r.userId === currentUser.id ? savedReview : r
+          );
+        }
+        return [savedReview, ...previous];
+      });
 
-    showToastNotification("Your Vouch has been posted!");
-  } catch (error) {
-    console.error("Review submission failed:", error);
-    showToastNotification(error.message || "Could not post your review");
-  }
-};
+      setShowReviewModal(false);
+      showToastNotification(myExistingReview ? "Your Vouch has been updated!" : "Your Vouch has been posted!");
+    } catch (error) {
+      console.error("Review submission failed:", error);
+      showToastNotification(error.message || "Could not post your review");
+    } finally {
+      setReviewSubmitting(false);
+    }
+  };
+
+  const requestDeleteReview = (review) => {
+    if (!currentUser) {
+      openLogin();
+      return;
+    }
+    const target =
+      typeof review === "object" && review?.id
+        ? review
+        : reviewsList.find((r) => r.id === review);
+    if (target) setConfirmDeleteReview(target);
+  };
+
+  const executeDeleteReview = async () => {
+    if (!currentUser || !confirmDeleteReview) return;
+    const deletedSnapshot = { ...confirmDeleteReview };
+    const movieTitle = movie?.title || movie?.name || deletedSnapshot.movieTitle || "Film";
+    const movieId = String(movie?.id || movie?.imdbID || rawIdentifier || deletedSnapshot.movieId);
+
+    setDeletingReview(true);
+    try {
+      await deleteMediaReview({ userId: currentUser.id, reviewId: deletedSnapshot.id });
+      setReviewsList((prev) => prev.filter((r) => r.id !== deletedSnapshot.id));
+      setShowReviewModal(false);
+      setConfirmDeleteReview(null);
+
+      showToastNotification("Review deleted", {
+        onUndo: async () => {
+          try {
+            const restored = await upsertMediaReview({
+              userId: currentUser.id,
+              mediaId: movieId,
+              mediaType: "movie",
+              movieTitle,
+              rating: deletedSnapshot.rating,
+              title: deletedSnapshot.title,
+              reviewText: deletedSnapshot.text || deletedSnapshot.review_text || "",
+            });
+            setReviewsList((prev) => [
+              restored,
+              ...prev.filter((r) => r.userId !== currentUser.id),
+            ]);
+            showToastNotification("Review restored");
+          } catch (err) {
+            showToastNotification(err.message || "Could not restore review");
+          }
+        },
+      });
+    } catch (error) {
+      console.error("Review deletion failed:", error);
+      showToastNotification(error.message || "Could not delete review");
+    } finally {
+      setDeletingReview(false);
+    }
+  };
 
   useEffect(() => {
     let active = true;
     const posterSrc = movie ? getPosterUrl(movie) : null;
     if (!posterSrc) {
+      setPosterAccent(null);
       setGlobalScrollbarColor(null);
       return () => setGlobalScrollbarColor(null);
     }
     extractPosterAccentColor(posterSrc).then((color) => {
-      if (active) setGlobalScrollbarColor(color);
+      if (active) {
+        setPosterAccent(color);
+        setGlobalScrollbarColor(color);
+      }
     });
     return () => {
       active = false;
       setGlobalScrollbarColor(null);
     };
   }, [movie]);
-
-  if (loading) {
-    return (
-      <div className="site">
-        <Navbar />
-        <main className="product-page">
-          <AnimationLoader message="Aggregating consensus reviews and ratings..." />
-        </main>
-      </div>
-    );
-  }
-
-  if (error || !movie) {
-    return (
-      <div className="site">
-        <Navbar />
-        <main className="product-page">
-          <div className="search-state">
-            <h3>{location.pathname.startsWith("/tvshow") || location.pathname.startsWith("/tv") ? "TV Show not found" : "Title not found"}</h3>
-            <p>{error || "We couldn't locate this movie or TV show in our records."}</p>
-            <button
-              type="button"
-              onClick={handleGoBack}
-              className="btn-primary"
-              style={{ marginTop: "16px", display: "inline-flex", alignItems: "center", cursor: "pointer" }}
-            >
-              <FaArrowLeft style={{ marginRight: "8px", fontSize: "12px" }} />
-              <span>Go Back</span>
-            </button>
-          </div>
-        </main>
-      </div>
-    );
-  }
-
-  const title = getTitle(movie);
-  const year = getYear(movie);
-  const poster = getPosterUrl(movie);
-  const backdrop = getBackdropUrl(movie);
-  const rawRating = getRating(movie);
-  const genre = getGenres(movie);
-  const runtime = getRuntime(movie);
-  const plot = getPlot(movie);
-  const director = getDirector(movie);
-  const writers = getWriters(movie);
-  const cast = getCastList(movie);
-  const scores = getExternalScores(movie, rawRating);
-  const dynamicShelves = getShelvesForMovie(movie);
-  const movieSeries = movie.series || getCuratedMovieSeries(movie);
-
-  const tagline = getTagline(movie);
-  const releaseDate = getReleaseDate(movie);
-  const language = getLanguage(movie);
-  const certification = getCertification(movie);
-  const budget = getBudget(movie);
-  const revenue = getRevenue(movie);
-  const production = getProduction(movie);
-
-  // Extract YouTube trailer key (checking verified curated list first, then TMDB videos)
-  const vouchRating10 =
-    reviewsList.length > 0
-      ? (reviewsList.reduce((sum, r) => sum + Number(r.rating || 0), 0) /
-          reviewsList.length) *
-        2
-      : 0;
-  const isVerifiedVouch = reviewsList.length > 0 && vouchRating10 >= 9.5;
 
   const trailerKey = (() => {
     if (!movie) return null;
@@ -1141,6 +1356,71 @@ const handleSubmitReview = async (e) => {
       cancelled = true;
     };
   }, [movie, trailerKey]);
+
+  if (loading) {
+    return (
+      <div className="site">
+        <Navbar />
+        <main className="product-page">
+          <AnimationLoader message="Aggregating consensus reviews and ratings..." />
+        </main>
+      </div>
+    );
+  }
+
+  if (error || !movie) {
+    return (
+      <div className="site">
+        <Navbar />
+        <main className="product-page">
+          <div className="search-state">
+            <h3>{location.pathname.startsWith("/tvshow") || location.pathname.startsWith("/tv") ? "TV Show not found" : "Title not found"}</h3>
+            <p>{error || "We couldn't locate this movie or TV show in our records."}</p>
+            <button
+              type="button"
+              onClick={handleGoBack}
+              className="btn-primary"
+              style={{ marginTop: "16px", display: "inline-flex", alignItems: "center", cursor: "pointer" }}
+            >
+              <FaArrowLeft style={{ marginRight: "8px", fontSize: "12px" }} />
+              <span>Go Back</span>
+            </button>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  const title = getTitle(movie);
+  const year = getYear(movie);
+  const poster = getPosterUrl(movie);
+  const backdrop = getBackdropUrl(movie);
+  const rawRating = getRating(movie);
+  const genre = getGenres(movie);
+  const runtime = getRuntime(movie);
+  const plot = getPlot(movie);
+  const director = getDirector(movie);
+  const writers = getWriters(movie);
+  const cast = getCastList(movie);
+  const scores = getExternalScores(movie, rawRating);
+  const dynamicShelves = getShelvesForMovie(movie);
+  const movieSeries = movie.series || getCuratedMovieSeries(movie);
+
+  const tagline = getTagline(movie);
+  const releaseDate = getReleaseDate(movie);
+  const language = getLanguage(movie);
+  const certification = getCertification(movie);
+  const budget = getBudget(movie);
+  const revenue = getRevenue(movie);
+  const production = getProduction(movie);
+
+  // Extract YouTube trailer key (checking verified curated list first, then TMDB videos)
+  const vouchRating10 =
+    reviewsList.length > 0
+      ? reviewsList.reduce((sum, r) => sum + Number(r.rating || 0), 0) /
+        reviewsList.length
+      : 0;
+  const isVerifiedVouch = reviewsList.length > 0 && vouchRating10 >= 9.5;
 
   // Extract verified exact direct watch links for streaming providers
   const watchLinks = (() => {
@@ -1303,232 +1583,345 @@ const handleSubmitReview = async (e) => {
           </section>
         )}
 
-        {/* HERO SECTION */}
+        {/* HERO SECTION (EDITORIAL FILM SHOWCASE) */}
         <section
-          className={`product-hero ${
-            movieSeries?.prequels?.length || movieSeries?.sequels?.length || movieSeries?.prequel || movieSeries?.sequel
-              ? "product-hero-has-series"
-              : ""
-          }`}
+          className="product-hero product-hero-editorial"
+          style={{ "--movie-accent": posterAccent || "#ff5436" }}
         >
-          <div className="product-poster">
-            {poster ? (
-              <img
-                src={poster}
-                alt={title}
-                onError={(e) => {
-                  const cur = e.currentTarget.src;
-                  if (cur.includes("/api/image/omdb")) {
-                    try {
-                      const urlParam = new URL(cur, window.location.origin).searchParams.get("url");
-                      if (urlParam && !cur.includes(urlParam)) {
-                        e.currentTarget.src = urlParam;
+          {(backdrop || poster) && (
+            <div
+              className="product-hero-backdrop-layer"
+              style={{ backgroundImage: `url(${backdrop || poster})` }}
+              aria-hidden="true"
+            />
+          )}
+          <div className="product-hero-tint-layer" aria-hidden="true" />
+
+          <div className="product-hero-main-col">
+            <div className="product-poster">
+              {poster ? (
+                <img
+                  src={poster}
+                  alt={title}
+                  onError={(e) => {
+                    const cur = e.currentTarget.src;
+                    if (cur.includes("/api/image/omdb")) {
+                      try {
+                        const urlParam = new URL(cur, window.location.origin).searchParams.get("url");
+                        if (urlParam && !cur.includes(urlParam)) {
+                          e.currentTarget.src = urlParam;
+                          return;
+                        }
+                      } catch {}
+                    }
+                    if (cur.includes("/api/image/")) {
+                      const match = cur.match(/\/api\/image\/(w\d+|original)\/(.+)$/);
+                      if (match) {
+                        e.currentTarget.src = `https://image.tmdb.org/t/p/${match[1]}/${match[2]}`;
                         return;
                       }
-                    } catch {}
-                  }
-                  if (cur.includes("/api/image/")) {
-                    const match = cur.match(/\/api\/image\/(w\d+|original)\/(.+)$/);
-                    if (match) {
-                      e.currentTarget.src = `https://image.tmdb.org/t/p/${match[1]}/${match[2]}`;
-                      return;
                     }
-                  }
-                  e.currentTarget.style.display = "none";
-                }}
-              />
-            ) : (
-              <div className="movie-card-placeholder">
-                <FaFilm style={{ fontSize: "36px", marginBottom: "8px", opacity: 0.6 }} />
-                <span>No Poster Available</span>
-              </div>
-            )}
-            {isVerifiedVouch && (
-              <div className="poster-vouch-badge">
-                <FaCheckCircle style={{ color: "#10b981", fontSize: "11px" }} />
-                <span>VERIFIED VOUCH</span>
-              </div>
-            )}
-          </div>
-
-          <div className="product-info">
-            <h1 className="product-title-heading">{title}</h1>
-
-            {tagline && <p className="product-tagline-quote">“{tagline}”</p>}
-
-            <div className="product-meta">
-              <span className="meta-pill">{year}</span>
-              <span className="meta-pill">{runtime}</span>
-              <span className="meta-pill genre-pill-static">{genre}</span>
-            </div>
-
-            {/* CONSENSUS SPOTLIGHT METER */}
-            {rawRating && (
-              <div className="consensus-spotlight-bar">
-                <div className="spotlight-score-badge">
-                  <FaStar className="spotlight-star" style={{ color: "#f59e0b", marginRight: "4px" }} />
-                  <strong>{rawRating.toFixed(1)}</strong>
-                  <small>/ 10 Consensus Score</small>
+                    e.currentTarget.style.display = "none";
+                  }}
+                />
+              ) : (
+                <div className="movie-card-placeholder">
+                  <FaFilm style={{ fontSize: "36px", marginBottom: "8px", opacity: 0.6 }} />
+                  <span>No Poster Available</span>
                 </div>
-              </div>
-            )}
-
-            <p className="director">
-              Directed by <strong>{director}</strong>
-              {writers && writers !== "Unknown" && (
-                <>
-                  {" "}· Written by <strong>{writers}</strong>
-                </>
               )}
-            </p>
+              {isVerifiedVouch && (
+                <div className="poster-vouch-badge">
+                  <FaCheckCircle style={{ color: "#10b981", fontSize: "11px" }} />
+                  <span>VERIFIED VOUCH</span>
+                </div>
+              )}
+            </div>
 
-            <p className="product-description">{plot}</p>
+            <div className="product-info">
+              <div className="editorial-meta-line">
+                <span>{year}</span>
+                {runtime && runtime !== "—" && (
+                  <>
+                    <span className="editorial-meta-sep">|</span>
+                    <span>{runtime}</span>
+                  </>
+                )}
+                {genre && genre !== "—" && (
+                  <>
+                    <span className="editorial-meta-sep">|</span>
+                    <span>{genre}</span>
+                  </>
+                )}
+              </div>
 
-            {/* ACTION BUTTONS TOOLBAR */}
-            <div className="product-actions-bar">
-              <button
-                type="button"
-                className={`action-btn action-trailer ${showTrailer ? "active-playing" : ""}`}
-                onClick={() => {
-                  setShowTrailer((prev) => {
-                    const next = !prev;
-                    if (next) {
-                      setTimeout(() => {
-                        const el = document.getElementById("inpage-trailer-theater");
-                        if (el) el.scrollIntoView({ behavior: "smooth", block: "nearest" });
-                      }, 50);
-                    }
-                    return next;
-                  });
-                }}
-              >
-                <span className="trailer-play-icon" style={{ display: "inline-flex", alignItems: "center" }}>
-                  {showTrailer ? <FaStop style={{ fontSize: "11px" }} /> : <FaPlay style={{ fontSize: "11px" }} />}
-                </span>
-                <span>{showTrailer ? "Close Trailer" : "Watch Trailer"}</span>
-              </button>
+              <h1 className="product-title-heading">{title}</h1>
 
-              <button
-                type="button"
-                className="action-btn action-primary vouch-now-btn"
-                onClick={() => setShowReviewModal(true)}
-              >
-                <FaPlus style={{ marginRight: "6px", fontSize: "11px" }} /> Vouch for this
-              </button>
+              {tagline && <p className="product-tagline-quote">“{tagline}”</p>}
 
-              <button
-                type="button"
-                className={`action-btn action-pill-toggle ${isSavedInWatchlist ? "active-toggle-saved" : ""}`}
-                onClick={handleToggleWatchlist}
-                title={isSavedInWatchlist ? "Remove from Watchlist" : "Save to Watchlist"}
-              >
-                <span className="action-toggle-icon" style={{ display: "inline-flex", alignItems: "center" }}>
-                  {isSavedInWatchlist ? <FaCheck style={{ fontSize: "11px" }} /> : <FaPlus style={{ fontSize: "11px" }} />}
-                </span>
-                <span>{isSavedInWatchlist ? "In Watchlist" : "Watchlist"}</span>
-              </button>
+              {rawRating && (
+                <div className="consensus-spotlight-bar">
+                  <div className="spotlight-score-badge">
+                    <FaStar className="spotlight-star" style={{ color: "#f59e0b", marginRight: "4px" }} />
+                    <strong>{rawRating.toFixed(1)}</strong>
+                    <small>/ 10 Consensus</small>
+                  </div>
+                </div>
+              )}
 
-              <button
-                type="button"
-                className={`action-btn action-pill-toggle ${isWatched ? "active-toggle-watched" : ""}`}
-                onClick={handleToggleWatched}
-                title={isWatched ? "Marked as Watched" : "Mark as Watched"}
-              >
-                <span className="action-toggle-icon" style={{ display: "inline-flex", alignItems: "center" }}>
-                  {isWatched ? <FaCheck style={{ fontSize: "11px" }} /> : <FaEye style={{ fontSize: "12px" }} />}
-                </span>
-                <span>{isWatched ? "Watched" : "Mark Watched"}</span>
-              </button>
+              <p className="product-description">{plot}</p>
 
-              <button
-                type="button"
-                className={`action-btn action-icon-btn ${isFavorite ? "active-favorite" : ""}`}
-                onClick={handleToggleFavorite}
-                title={isFavorite ? "Remove from Favorites" : "Add to Favorites"}
-              >
-                {isFavorite ? <FaHeart style={{ color: "#ef4444", fontSize: "14px" }} /> : <FaRegHeart style={{ fontSize: "14px" }} />}
-              </button>
+              {/* ACTION BUTTONS TOOLBAR */}
+              <div className="product-actions-bar">
+                <button
+                  type="button"
+                  className="action-btn action-primary vouch-now-btn"
+                  onClick={() => setShowReviewModal(true)}
+                >
+                  <FaPlus style={{ marginRight: "6px", fontSize: "11px" }} /> Vouch for this
+                </button>
 
-              <button
-                type="button"
-                className="action-btn action-ghost"
-                onClick={handleShare}
-                title="Copy share link"
-              >
-                <FaShareAlt style={{ marginRight: "6px", fontSize: "12px" }} /> Share
-              </button>
+                <button
+                  type="button"
+                  className={`action-btn action-pill-toggle ${isSavedInWatchlist ? "active-toggle-saved" : ""}`}
+                  onClick={handleToggleWatchlist}
+                  title={isSavedInWatchlist ? "Remove from Watchlist" : "Save to Watchlist"}
+                >
+                  <span className="action-toggle-icon" style={{ display: "inline-flex", alignItems: "center" }}>
+                    {isSavedInWatchlist ? <FaCheck style={{ fontSize: "11px" }} /> : <FaPlus style={{ fontSize: "11px" }} />}
+                  </span>
+                  <span>{isSavedInWatchlist ? "In Watchlist" : "Watchlist"}</span>
+                </button>
+
+                <button
+                  type="button"
+                  className={`action-btn action-pill-toggle ${isWatched ? "active-toggle-watched" : ""}`}
+                  onClick={handleToggleWatched}
+                  title={isWatched ? "Marked as Watched" : "Mark as Watched"}
+                >
+                  <span className="action-toggle-icon" style={{ display: "inline-flex", alignItems: "center" }}>
+                    {isWatched ? <FaCheck style={{ fontSize: "11px" }} /> : <FaEye style={{ fontSize: "12px" }} />}
+                  </span>
+                  <span>{isWatched ? "Watched" : "Mark Watched"}</span>
+                </button>
+
+                <button
+                  type="button"
+                  className={`action-btn action-icon-btn ${isFavorite ? "active-favorite" : ""}`}
+                  onClick={handleToggleFavorite}
+                  aria-label={isFavorite ? "Remove from Favorites" : "Add to Favorites"}
+                  title={isFavorite ? "Remove from Favorites" : "Add to Favorites"}
+                >
+                  {isFavorite ? <FaHeart style={{ color: "#ef4444", fontSize: "14px" }} /> : <FaRegHeart style={{ fontSize: "14px" }} />}
+                </button>
+
+                <button
+                  type="button"
+                  className="action-btn action-ghost"
+                  onClick={handleShare}
+                  title="Copy share link"
+                >
+                  <FaShareAlt style={{ marginRight: "6px", fontSize: "12px" }} /> Share
+                </button>
+              </div>
             </div>
           </div>
 
-          {(movieSeries?.prequels?.length || movieSeries?.sequels?.length || movieSeries?.prequel || movieSeries?.sequel) && (() => {
-            const prequels = movieSeries.prequels?.length
-              ? movieSeries.prequels
-              : movieSeries.prequel
-              ? [movieSeries.prequel]
-              : [];
-            const sequels = movieSeries.sequels?.length
-              ? movieSeries.sequels
-              : movieSeries.sequel
-              ? [movieSeries.sequel]
-              : [];
-            const entries = [
-              ...prequels.map((item) => ({ label: "Prequel", item })),
-              ...sequels.map((item) => ({ label: "Sequel", item })),
-            ];
+          {/* RIGHT ARCHITECTURAL RAIL (Metadata + Franchise + Trailer Card) */}
+          <aside className="product-editorial-rail" aria-label="Film Details and Trailer">
+            <div className="editorial-specs-list">
+              <div className="editorial-spec-row">
+                <span className="editorial-spec-label">PREMIERE</span>
+                <strong className="editorial-spec-val">{releaseDate}</strong>
+              </div>
+              <div className="editorial-spec-row">
+                <span className="editorial-spec-label">DIRECTOR</span>
+                <strong className="editorial-spec-val">{director}</strong>
+              </div>
+              {writers && writers !== "Unknown" && (
+                <div className="editorial-spec-row">
+                  <span className="editorial-spec-label">WRITER</span>
+                  <strong className="editorial-spec-val">{writers}</strong>
+                </div>
+              )}
+              <div className="editorial-spec-row">
+                <span className="editorial-spec-label">GENRE</span>
+                <strong className="editorial-spec-val">{genre}</strong>
+              </div>
+            </div>
 
-            return (
-              <aside className="product-series-sidebar" aria-label="Prequels and Sequels">
-                <div className="product-series-header">
-                  <span className="product-series-kicker">FRANCHISE</span>
-                  <h3 className="product-series-title">{movieSeries.name || "Series"}</h3>
-                </div>
-                <div className="product-series-list">
-                  {entries.map(({ label, item }) => {
-                    const releaseStr = item.releaseDate || item.release_date;
-                    const isUpcoming = Boolean(
-                      item.upcoming ||
-                        (releaseStr && !Number.isNaN(Date.parse(releaseStr)) && Date.parse(releaseStr) > Date.now()) ||
-                        !item.year ||
-                        String(item.year).toUpperCase() === "TBA" ||
-                        Number(item.year) > new Date().getFullYear()
-                    );
-                    return (
-                      <Link
-                        key={`${label}-${item.id}`}
-                        to={getTitleUrl(item)}
-                        state={{ prefillMovie: item }}
-                        className="product-series-card"
-                      >
-                        {item.poster ? (
-                          <img
-                            src={item.poster}
-                            alt={item.title}
-                            className="product-series-thumb"
-                          />
-                        ) : (
-                          <div className="product-series-thumb placeholder" aria-hidden="true">
-                            {(item.title || "?").charAt(0).toUpperCase()}
+            {(movieSeries?.prequels?.length || movieSeries?.sequels?.length || movieSeries?.prequel || movieSeries?.sequel) && (() => {
+              const prequels = movieSeries.prequels?.length
+                ? movieSeries.prequels
+                : movieSeries.prequel
+                ? [movieSeries.prequel]
+                : [];
+              const sequels = movieSeries.sequels?.length
+                ? movieSeries.sequels
+                : movieSeries.sequel
+                ? [movieSeries.sequel]
+                : [];
+              const entries = [
+                ...prequels.map((item) => ({ label: "Prequel", item })),
+                ...sequels.map((item) => ({ label: "Sequel", item })),
+              ];
+
+              return (
+                <div className="product-series-sidebar editorial-series-block" aria-label="Prequels and Sequels">
+                  <div className="product-series-header">
+                    <span className="product-series-kicker">FRANCHISE</span>
+                    <h3 className="product-series-title">{movieSeries.name || "Series"}</h3>
+                  </div>
+                  <div className="product-series-list">
+                    {entries.map(({ label, item }) => {
+                      const releaseStr = item.releaseDate || item.release_date;
+                      const isUpcoming = Boolean(
+                        item.upcoming ||
+                          (releaseStr && !Number.isNaN(Date.parse(releaseStr)) && Date.parse(releaseStr) > Date.now()) ||
+                          !item.year ||
+                          String(item.year).toUpperCase() === "TBA" ||
+                          Number(item.year) > new Date().getFullYear()
+                      );
+                      return (
+                        <Link
+                          key={`${label}-${item.id}`}
+                          to={getTitleUrl(item)}
+                          state={{ prefillMovie: item }}
+                          className="product-series-card"
+                        >
+                          {item.poster ? (
+                            <img
+                              src={item.poster}
+                              alt={item.title}
+                              className="product-series-thumb"
+                            />
+                          ) : (
+                            <div className="product-series-thumb placeholder" aria-hidden="true">
+                              {(item.title || "?").charAt(0).toUpperCase()}
+                            </div>
+                          )}
+                          <div className="product-series-meta">
+                            <div className="product-series-badges">
+                              <span className="product-series-badge">{label}</span>
+                              {isUpcoming && (
+                                <span className="product-series-badge upcoming">Upcoming</span>
+                              )}
+                            </div>
+                            <strong className="product-series-name">{item.title}</strong>
+                            <span className="product-series-year">{item.year || "TBA"}</span>
                           </div>
-                        )}
-                        <div className="product-series-meta">
-                          <div className="product-series-badges">
-                            <span className="product-series-badge">{label}</span>
-                            {isUpcoming && (
-                              <span className="product-series-badge upcoming">Upcoming</span>
-                            )}
-                          </div>
-                          <strong className="product-series-name">{item.title}</strong>
-                          <span className="product-series-year">{item.year || "TBA"}</span>
-                        </div>
-                        <FaArrowRight className="product-series-arrow" />
-                      </Link>
-                    );
-                  })}
+                          <FaArrowRight className="product-series-arrow" />
+                        </Link>
+                      );
+                    })}
+                  </div>
                 </div>
-              </aside>
-            );
-          })()}
+              );
+            })()}
+
+            <button
+              type="button"
+              className="editorial-trailer-card"
+              onClick={() => {
+                setShowTrailer((prev) => {
+                  const next = !prev;
+                  if (next) {
+                    setTimeout(() => {
+                      const el = document.getElementById("inpage-trailer-theater");
+                      if (el) el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                    }, 50);
+                  }
+                  return next;
+                });
+              }}
+              style={
+                backdrop || poster
+                  ? { backgroundImage: `url(${backdrop || poster})` }
+                  : undefined
+              }
+            >
+              <span className="editorial-trailer-scrim" aria-hidden="true" />
+              <span className="editorial-trailer-inner">
+                <span className="editorial-trailer-play">
+                  {showTrailer ? <FaStop style={{ fontSize: "12px" }} /> : <FaPlay style={{ fontSize: "12px" }} />}
+                </span>
+                <span>{showTrailer ? "CLOSE TRAILER" : "WATCH TRAILER"}</span>
+              </span>
+            </button>
+          </aside>
         </section>
+
+        {/* COMPACT PLATFORM CONSENSUS COLUMNS */}
+        {(() => {
+          const rtNum = parseInt(scores.rt, 10);
+          const imdbNum = parseFloat(scores.imdb);
+          const metaNum = parseInt(scores.metacritic, 10);
+          const tmdbRaw = Number(
+            movie?.vote_average ||
+              (movie?.tmdbID && movie?.rating ? movie.rating : 0) ||
+              (movie?.source === "tmdb" && movie?.rating ? movie.rating : 0) ||
+              (movie?.source === "curated" && movie?.rating ? movie.rating : 0)
+          );
+
+          const platforms = [
+            {
+              key: "rt",
+              label: "Rotten Tomatoes",
+              display: !Number.isNaN(rtNum) ? `${rtNum}%` : "—",
+              pct: !Number.isNaN(rtNum) ? Math.min(100, Math.max(0, rtNum)) : 0,
+              color: "#e63928",
+            },
+            {
+              key: "imdb",
+              label: "IMDb",
+              display: !Number.isNaN(imdbNum) ? `${imdbNum.toFixed(1)}/10` : "—",
+              pct: !Number.isNaN(imdbNum) ? Math.min(100, Math.max(0, Math.round(imdbNum * 10))) : 0,
+              color: "#eab308",
+            },
+            {
+              key: "metacritic",
+              label: "Metacritic",
+              display: !Number.isNaN(metaNum) ? `${metaNum}/100` : "—",
+              pct: !Number.isNaN(metaNum) ? Math.min(100, Math.max(0, metaNum)) : 0,
+              color: "#22c55e",
+            },
+            {
+              key: "tmdb",
+              label: "TMDB",
+              display: !Number.isNaN(tmdbRaw) && tmdbRaw > 0 ? `${tmdbRaw.toFixed(1)}/10` : "—",
+              pct: !Number.isNaN(tmdbRaw) && tmdbRaw > 0 ? Math.min(100, Math.max(0, Math.round(tmdbRaw * 10))) : 0,
+              color: "#3b82f6",
+            },
+          ];
+
+          return (
+            <section className="compact-consensus-card" aria-label="Rating Comparison">
+              <div className="compact-consensus-intro">
+                <h3>Rating Comparison</h3>
+                <p>Compared across major review platforms.</p>
+              </div>
+              <div className="compact-consensus-cols">
+                {platforms.map((p) => (
+                  <div className="compact-consensus-col" key={p.key}>
+                    <div className="compact-col-head">
+                      <span className="compact-col-label">{p.label}</span>
+                      <strong className="compact-col-score">{p.display}</strong>
+                    </div>
+                    <div className="compact-col-bar-area">
+                      <div
+                        className="compact-col-bar"
+                        style={{
+                          height: `${p.pct}%`,
+                          backgroundColor: p.color,
+                        }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          );
+        })()}
 
         {/* WHERE TO WATCH STREAMING STRIP */}
         <section className="streaming-providers-strip">
@@ -1677,10 +2070,10 @@ const handleSubmitReview = async (e) => {
             <button
               type="button"
               className="write-review-btn"
-              onClick={() => setShowReviewModal(true)}
+              onClick={openReviewModal}
               style={{ display: "inline-flex", alignItems: "center" }}
             >
-              <span>Write a Review</span>
+              <span>{myExistingReview ? "Edit Your Vouch" : "Write a Review"}</span>
               <FaArrowRight style={{ marginLeft: "6px", fontSize: "11px" }} />
             </button>
           </div>
@@ -1695,28 +2088,21 @@ const handleSubmitReview = async (e) => {
               <button
                 type="button"
                 className="write-review-btn"
-                onClick={() => setShowReviewModal(true)}
+                onClick={openReviewModal}
               >
                 <FaPlus style={{ marginRight: "6px", fontSize: "11px" }} /> Write the First Vouch
               </button>
             </div>
           ) : (
             <div className="review-layout">
-              {/* SCORE BREAKDOWN */}
+              {/* SCORE BREAKDOWN (0-10 SCALE) */}
               <div className="review-summary">
                 <div className="review-score">
                   <strong>
-                    {(
-                      reviewsList.reduce((acc, r) => acc + Number(r.rating || 5), 0) /
-                      reviewsList.length
-                    ).toFixed(1)}
+                    {vouchRating10.toFixed(1)}
+                    <span style={{ fontSize: "16px", opacity: 0.65, fontWeight: 500, letterSpacing: "0" }}>/10</span>
                   </strong>
-                  <Stars
-                    rating={Math.round(
-                      reviewsList.reduce((acc, r) => acc + Number(r.rating || 5), 0) /
-                        reviewsList.length
-                    )}
-                  />
+                  <Stars rating={Math.round(vouchRating10 / 2)} />
                   <span>
                     Based on {reviewsList.length} member{" "}
                     {reviewsList.length === 1 ? "vouch" : "vouches"}
@@ -1724,13 +2110,22 @@ const handleSubmitReview = async (e) => {
                 </div>
 
                 <div className="rating-bars">
-                  {[5, 4, 3, 2, 1].map((star) => {
-                    const count = reviewsList.filter((r) => Number(r.rating) === star).length;
+                  {[
+                    { label: "9–10", min: 9, max: 10 },
+                    { label: "7–8", min: 7, max: 8 },
+                    { label: "5–6", min: 5, max: 6 },
+                    { label: "3–4", min: 3, max: 4 },
+                    { label: "0–2", min: 0, max: 2 },
+                  ].map((bucket) => {
+                    const count = reviewsList.filter((r) => {
+                      const val = Number(r.rating ?? 0);
+                      return val >= bucket.min && val <= bucket.max;
+                    }).length;
                     const pct = Math.round((count / reviewsList.length) * 100);
                     return (
-                      <div className="rating-row" key={star}>
-                        <span style={{ display: "inline-flex", alignItems: "center", gap: "2px" }}>
-                          {star} <FaStar style={{ fontSize: "10px", color: "#f59e0b" }} />
+                      <div className="rating-row" key={bucket.label}>
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", minWidth: "40px" }}>
+                          {bucket.label}
                         </span>
                         <div className="bar">
                           <div className="bar-fill" style={{ width: `${pct}%` }} />
@@ -1758,53 +2153,107 @@ const handleSubmitReview = async (e) => {
                     onClick={() => setReviewFilter("verified")}
                   >
                     <FaCheckCircle style={{ marginRight: "6px", color: "#10b981", fontSize: "12px" }} />
-                    Verified Critics Only ({reviewsList.filter((r) => r.verified).length})
+                    Verified Members ({reviewsList.filter((r) => r.verified).length})
                   </button>
                 </div>
 
-                {filteredReviews.map((review) => (
-                  <article className="review-item" key={review.id}>
-                    <div className="review-user">
-                      <div className="avatar">
-                        {review.name.charAt(0).toUpperCase()}
-                      </div>
-                      <div className="review-user-info">
-                        <div className="review-user-name">
-                          <strong>{review.name}</strong>
-                          {review.verified && (
-                            <span className="verified-badge">
-                              <FaCheckCircle style={{ marginRight: "4px", color: "#10b981", fontSize: "11px" }} />
-                              Vouched Critic
-                            </span>
-                          )}
-                        </div>
-                        <div className="review-meta">
-                          <Stars rating={review.rating} />
-                          <span>{review.date}</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="review-content">
-                      <h3>{review.title}</h3>
-                      <p>{review.text}</p>
-                      <div className="review-actions">
-                        <button
-                          type="button"
-                          className={`review-action-btn ${review.isLiked ? "liked" : ""}`}
-                          onClick={() => handleLikeReview(review.id)}
-                        >
-                          {review.isLiked ? (
-                            <FaHeart style={{ color: "#ef4444", marginRight: "6px", fontSize: "12px" }} />
+                {filteredReviews.map((review) => {
+                  const isOwnReview = Boolean(currentUser && review.userId === currentUser.id);
+                  return (
+                    <article className="review-item" key={review.id}>
+                      <div className="review-user">
+                        <div className="avatar">
+                          {review.avatarUrl ? (
+                            <img
+                              src={review.avatarUrl}
+                              alt={review.name}
+                              style={{ width: "100%", height: "100%", objectFit: "cover", borderRadius: "50%" }}
+                            />
                           ) : (
-                            <FaRegHeart style={{ marginRight: "6px", fontSize: "12px" }} />
+                            review.name.charAt(0).toUpperCase()
                           )}
-                          {review.isLiked ? "Vouched" : "Vouch"} ({review.likes})
-                        </button>
+                        </div>
+                        <div className="review-user-info">
+                          <div className="review-user-name">
+                            <strong>{review.name}</strong>
+                            {review.username && (
+                              <span style={{ fontSize: "12px", color: "#94a3b8", marginLeft: "6px" }}>
+                                @{review.username}
+                              </span>
+                            )}
+                            {review.verified && (
+                              <span className="verified-badge">
+                                <FaCheckCircle style={{ marginRight: "4px", color: "#10b981", fontSize: "11px" }} />
+                                Vouched Member
+                              </span>
+                            )}
+                          </div>
+                          <div className="review-meta">
+                            <span
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: "4px",
+                                fontWeight: 700,
+                                color: "#f59e0b",
+                              }}
+                            >
+                              <FaStar style={{ fontSize: "12px" }} />
+                              {review.rating}/10
+                            </span>
+                            <span>{review.date}</span>
+                          </div>
+                        </div>
                       </div>
-                    </div>
-                  </article>
-                ))}
+
+                      <div className="review-content">
+                        {review.title && <h3>{review.title}</h3>}
+                        {review.text && <p>{review.text}</p>}
+                        {!review.title && !review.text && (
+                          <p style={{ opacity: 0.6, fontStyle: "italic" }}>
+                            Rated {review.rating}/10 without written review.
+                          </p>
+                        )}
+                        <div className="review-actions" style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
+                          <button
+                            type="button"
+                            className={`review-action-btn ${review.isLiked ? "liked" : ""}`}
+                            onClick={() => handleLikeReview(review.id)}
+                          >
+                            {review.isLiked ? (
+                              <FaHeart style={{ color: "#ef4444", marginRight: "6px", fontSize: "12px" }} />
+                            ) : (
+                              <FaRegHeart style={{ marginRight: "6px", fontSize: "12px" }} />
+                            )}
+                            {review.isLiked ? "Vouched" : "Vouch"} ({review.likes})
+                          </button>
+
+                          {isOwnReview && (
+                            <>
+                              <button
+                                type="button"
+                                className="review-action-btn"
+                                onClick={openReviewModal}
+                              >
+                                <FaPen style={{ marginRight: "6px", fontSize: "11px" }} />
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                className="review-action-btn"
+                                onClick={() => requestDeleteReview(review)}
+                                style={{ color: "#f87171" }}
+                              >
+                                <FaTrash style={{ marginRight: "6px", fontSize: "11px" }} />
+                                Delete
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -1825,7 +2274,7 @@ const handleSubmitReview = async (e) => {
         </section>
 
 
-        {/* WRITE A REVIEW MODAL */}
+        {/* WRITE / EDIT REVIEW MODAL */}
         {showReviewModal && (
           <div
             className="modal-backdrop"
@@ -1837,7 +2286,7 @@ const handleSubmitReview = async (e) => {
           >
             <div className="modal-content" onClick={(e) => e.stopPropagation()}>
               <div className="modal-header">
-                <h2>Vouch for "{title}"</h2>
+                <h2>{myExistingReview ? `Edit Vouch for "${title}"` : `Vouch for "${title}"`}</h2>
                 <button
                   type="button"
                   className="modal-close-btn"
@@ -1849,23 +2298,33 @@ const handleSubmitReview = async (e) => {
 
               <form onSubmit={handleSubmitReview} className="modal-review-form">
                 <div className="form-group">
-                  <label>Your Overall Rating</label>
-                  <Stars rating={modalRating} interactive={true} onSelect={setModalRating} />
+                  <label>Your Rating (0–10): <strong>{modalRating}/10</strong></label>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginTop: "8px" }}>
+                    {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((num) => (
+                      <button
+                        key={num}
+                        type="button"
+                        onClick={() => setModalRating(num)}
+                        style={{
+                          minWidth: "34px",
+                          height: "34px",
+                          borderRadius: "8px",
+                          border: modalRating === num ? "1px solid #ff5436" : "1px solid rgba(255,255,255,0.16)",
+                          background: modalRating === num ? "#ff5436" : "rgba(255,255,255,0.06)",
+                          color: "#ffffff",
+                          fontWeight: 700,
+                          fontSize: "13px",
+                          cursor: "pointer",
+                        }}
+                      >
+                        {num}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
                 <div className="form-group">
-                  <label htmlFor="rev-author">Your Name or Handle</label>
-                  <input
-                    id="rev-author"
-                    type="text"
-                    placeholder="e.g. Cinephile99"
-                    value={modalAuthor}
-                    onChange={(e) => setModalAuthor(e.target.value)}
-                  />
-                </div>
-
-                <div className="form-group">
-                  <label htmlFor="rev-title">Review Headline</label>
+                  <label htmlFor="rev-title">Review Headline <span style={{ opacity: 0.6, fontWeight: 400 }}>(optional)</span></label>
                   <input
                     id="rev-title"
                     type="text"
@@ -1876,18 +2335,27 @@ const handleSubmitReview = async (e) => {
                 </div>
 
                 <div className="form-group">
-                  <label htmlFor="rev-body">Your Opinion & Breakdown</label>
+                  <label htmlFor="rev-body">Your Opinion & Breakdown <span style={{ opacity: 0.6, fontWeight: 400 }}>(optional)</span></label>
                   <textarea
                     id="rev-body"
                     rows="4"
-                    placeholder="What worked? What didn't? Would you vouch for this to a friend?"
+                    placeholder="What worked? What didn't? Leave blank to submit a rating only."
                     value={modalText}
                     onChange={(e) => setModalText(e.target.value)}
-                    required
                   ></textarea>
                 </div>
 
-                <div className="modal-actions">
+                <div className="modal-actions" style={{ display: "flex", gap: "10px", justifyContent: "flex-end", flexWrap: "wrap" }}>
+                  {myExistingReview && (
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => requestDeleteReview(myExistingReview)}
+                      style={{ marginRight: "auto", color: "#f87171", borderColor: "rgba(248,113,113,0.35)" }}
+                    >
+                      Delete Review
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="btn-secondary"
@@ -1898,9 +2366,10 @@ const handleSubmitReview = async (e) => {
                   <button
                     type="submit"
                     className="btn-primary"
+                    disabled={reviewSubmitting}
                     style={{ display: "inline-flex", alignItems: "center" }}
                   >
-                    <span>Post My Vouch</span>
+                    <span>{reviewSubmitting ? "Saving..." : myExistingReview ? "Update Vouch" : "Post My Vouch"}</span>
                     <FaArrowRight style={{ marginLeft: "6px", fontSize: "11px" }} />
                   </button>
                 </div>
@@ -1909,12 +2378,19 @@ const handleSubmitReview = async (e) => {
           </div>
         )}
 
-        {/* FLOATING TOAST NOTIFICATION */}
-        {toast && (
-          <div className="vouch-toast-pill" role="status" aria-live="polite">
-            {toast}
-          </div>
-        )}
+        {/* CONFIRM DELETE REVIEW MODAL */}
+        <ConfirmModal
+          isOpen={Boolean(confirmDeleteReview)}
+          title="Delete Review"
+          message={`Are you sure you want to delete your ${confirmDeleteReview?.rating ?? ""}/10 vouch for "${title}"?`}
+          confirmLabel="Delete Review"
+          loading={deletingReview}
+          onCancel={() => setConfirmDeleteReview(null)}
+          onConfirm={executeDeleteReview}
+        />
+
+        {/* FLOATING TOAST WITH OPTIONAL UNDO */}
+        <UndoToast toast={toast} onDismiss={() => setToast(null)} />
       </main>
     </div>
   );

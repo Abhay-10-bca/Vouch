@@ -2,7 +2,8 @@ import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 
 import "./index.css";
 import "./mobile.css";
-import Home from "./pages/Home";
+import Landing from "./pages/Landing";
+import Movies from "./pages/Movies";
 import Lists from "./pages/Lists";
 import NewReleases from "./pages/NewReleases";
 import About from "./pages/About";
@@ -32,7 +33,8 @@ function App() {
           <AuthModal />
           <MobileBottomNav />
           <Routes>
-            <Route path="/" element={<Home />} />
+            <Route path="/" element={<Landing />} />
+            <Route path="/movies" element={<Movies />} />
             <Route path="/lists" element={<Lists />} />
             <Route path="/discover" element={<Navigate to="/lists" replace />} />
             <Route path="/new-releases" element={<NewReleases />} />

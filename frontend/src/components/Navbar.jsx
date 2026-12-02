@@ -2,6 +2,7 @@ import { useEffect, useState, useRef } from "react";
 import { Link, useNavigate, useLocation } from "react-router-dom";
 import { FaBars, FaTimes, FaSearch } from "react-icons/fa";
 import { supabase } from "../lib/supabase";
+import { getProfileById } from "../lib/vouchSupabase";
 import { useAuthModal } from "../context/AuthModalContext";
 import LogoutConfirmModal from "./LogoutConfirmModal";
 
@@ -23,30 +24,30 @@ function Navbar() {
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
-  const [localProfile, setLocalProfile] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem("vouch_user_profile") || "{}");
-    } catch {
-      return {};
-    }
-  });
+  const [dbProfile, setDbProfile] = useState(null);
   const menuRef = useRef(null);
 
   useEffect(() => {
-    const syncLocalProfile = () => {
+    let cancelled = false;
+    const syncProfile = async () => {
+      if (!user?.id) {
+        if (!cancelled) setDbProfile(null);
+        return;
+      }
       try {
-        setLocalProfile(JSON.parse(localStorage.getItem("vouch_user_profile") || "{}"));
+        const p = await getProfileById(user.id);
+        if (!cancelled) setDbProfile(p || null);
       } catch {
-        setLocalProfile({});
+        // Keep current profile fallback
       }
     };
-    window.addEventListener("vouch-profile-updated", syncLocalProfile);
-    window.addEventListener("storage", syncLocalProfile);
+    syncProfile();
+    window.addEventListener("vouch-profile-updated", syncProfile);
     return () => {
-      window.removeEventListener("vouch-profile-updated", syncLocalProfile);
-      window.removeEventListener("storage", syncLocalProfile);
+      cancelled = true;
+      window.removeEventListener("vouch-profile-updated", syncProfile);
     };
-  }, []);
+  }, [user?.id]);
 
   useEffect(() => {
     const handleScroll = () => {
@@ -153,18 +154,19 @@ function Navbar() {
   };
 
   const userName =
-    localProfile.name ||
+    dbProfile?.display_name ||
+    dbProfile?.username ||
     user?.user_metadata?.display_name ||
     user?.email?.split("@")[0] ||
     "User";
 
   const userInitial = userName.charAt(0).toUpperCase() || "U";
 
-  // Match Profile page avatar: custom/uploaded avatar or null (falls back to initial)
+  // Match Profile page avatar: Supabase profile avatar or null (falls back to initial)
   const avatarUrl =
-    localProfile.avatar_url !== undefined
-      ? localProfile.avatar_url || null
-      : user?.user_metadata?.avatar_url || null;
+    dbProfile?.avatar_url ||
+    user?.user_metadata?.avatar_url ||
+    null;
 
   const isProfileActive = location.pathname === "/profile";
 
@@ -188,8 +190,8 @@ function Navbar() {
         </button>
 
         <div className={`nav-links ${mobileMenuOpen ? "mobile-open" : ""}`}>
-          <Link to="/" onClick={() => setMobileMenuOpen(false)}>
-            Home
+          <Link to="/movies" onClick={() => setMobileMenuOpen(false)}>
+            Movies
           </Link>
           <Link to="/games" onClick={() => setMobileMenuOpen(false)}>
             Games
