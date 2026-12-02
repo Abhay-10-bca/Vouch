@@ -24,8 +24,9 @@ import {
   FaTv,
   FaAmazon,
 } from "react-icons/fa";
-import { SiRottentomatoes, SiImdb, SiNetflix, SiAppletv, SiMax } from "react-icons/si";
+import { SiImdb, SiNetflix, SiAppletv, SiMax } from "react-icons/si";
 import Navbar from "../components/Navbar";
+import AnimationLoader from "../components/AnimationLoader";
 import MovieShelf from "../components/MovieShelf";
 import {
   getMovieDetails,
@@ -34,7 +35,7 @@ import {
   ALL_CURATED_MOVIES,
   FALLBACK_TRENDING,
 } from "../api/tmdb";
-import { getShelvesForMovie, CURATED_SHELVES } from "../data/shelfData";
+import { getShelvesForMovie, getCuratedMovieSeries, CURATED_SHELVES } from "../data/shelfData";
 import { slugify, getTitleUrl } from "../utils/slug";
 import "./Product.css";
 import {
@@ -399,7 +400,7 @@ function getRuntime(movie) {
 function getPlot(movie) {
   return movie?.Plot && movie.Plot !== "N/A"
     ? movie.Plot
-    : movie?.overview || movie?.plot || "No synopsis available for this title.";
+    : movie?.overview || movie?.plot || "No synopsis available for this movie or TV show.";
 }
 
 function getTagline(movie) {
@@ -610,8 +611,15 @@ function Product() {
     }
   };
 
-  // Synchronous hydration from curated shelf/catalog to prevent millisecond loading flash on navigation
+  // Synchronous hydration from navigation state or curated shelf/catalog to prevent loading flash
   const [movie, setMovie] = useState(() => {
+    if (location.state?.prefillMovie) {
+      return {
+        ...location.state.prefillMovie,
+        source: "curated",
+        tmdbID: location.state.prefillMovie.tmdbID || location.state.prefillMovie.id,
+      };
+    }
     if (!rawIdentifier) return null;
     const cleanSlug = slugify(rawIdentifier);
     for (const list of Object.values(CURATED_SHELVES)) {
@@ -632,6 +640,7 @@ function Product() {
   const [isFavorite, setIsFavorite] = useState(false);
   const [showTrailer, setShowTrailer] = useState(false);
   const [isTrailerFloating, setIsTrailerFloating] = useState(false);
+  const [fallbackTrailerKey, setFallbackTrailerKey] = useState(null);
   const [toast, setToast] = useState(null);
   const [reviewFilter, setReviewFilter] = useState("all"); // "all" | "verified"
 
@@ -722,15 +731,26 @@ useEffect(() => {
 
     async function loadMovie() {
       try {
-        if (!movie) {
+        if (location.state?.prefillMovie) {
+          setMovie({
+            ...location.state.prefillMovie,
+            source: "curated",
+            tmdbID: location.state.prefillMovie.tmdbID || location.state.prefillMovie.id,
+          });
+          setLoading(false);
+        } else if (!movie) {
           setLoading(true);
         }
         setError("");
+        window.scrollTo({ top: 0, behavior: "instant" });
 
         const isTvRoute = location.pathname.startsWith("/tvshow") || location.pathname.startsWith("/tv");
 
-        // Resolve slug / name / ID to actionable movie identifier
-        const resolvedId = await resolveMovieIdentifier(rawIdentifier);
+        // Resolve slug / name / ID to actionable movie identifier (use prefill ID immediately if present)
+        const resolvedId =
+          location.state?.prefillMovie?.tmdbID ||
+          location.state?.prefillMovie?.id ||
+          (await resolveMovieIdentifier(rawIdentifier));
         let data = null;
         try {
           data = await getMovieDetails(resolvedId || rawIdentifier, isTvRoute ? "tv" : undefined);
@@ -764,10 +784,11 @@ useEffect(() => {
 
         let finalMovie = data;
 
-        // Fetch detailed credits/videos if lacking
+        // Fetch detailed credits/videos/series if lacking
         const hasVideos = Array.isArray(finalMovie?.videos?.results) && finalMovie.videos.results.length > 0;
         const needsCredits = finalMovie?.source === "tmdb" && finalMovie?.id && !finalMovie?.credits;
-        const needsEnrichment = !hasVideos || needsCredits;
+        const needsSeries = !finalMovie?.series;
+        const needsEnrichment = !hasVideos || needsCredits || needsSeries;
 
         if (needsEnrichment) {
           try {
@@ -827,7 +848,7 @@ useEffect(() => {
         }
       } catch (err) {
         console.error("Movie details error:", err);
-        if (!cancelled) setError("Could not load details for this title.");
+        if (!cancelled) setError("Could not load details for this movie or TV show.");
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -983,11 +1004,7 @@ const handleSubmitReview = async (e) => {
       <div className="site">
         <Navbar />
         <main className="product-page">
-          <div className="search-state">
-            <div className="loading-spinner"></div>
-            <h3>Loading title details...</h3>
-            <p>Aggregating consensus reviews and ratings.</p>
-          </div>
+          <AnimationLoader message="Aggregating consensus reviews and ratings..." />
         </main>
       </div>
     );
@@ -1000,7 +1017,7 @@ const handleSubmitReview = async (e) => {
         <main className="product-page">
           <div className="search-state">
             <h3>{location.pathname.startsWith("/tvshow") || location.pathname.startsWith("/tv") ? "TV Show not found" : "Title not found"}</h3>
-            <p>{error || "We couldn't locate this title in our records."}</p>
+            <p>{error || "We couldn't locate this movie or TV show in our records."}</p>
             <button
               type="button"
               onClick={handleGoBack}
@@ -1029,6 +1046,7 @@ const handleSubmitReview = async (e) => {
   const cast = getCastList(movie);
   const scores = getExternalScores(movie, rawRating);
   const dynamicShelves = getShelvesForMovie(movie);
+  const movieSeries = movie.series || getCuratedMovieSeries(movie);
 
   const tagline = getTagline(movie);
   const releaseDate = getReleaseDate(movie);
@@ -1039,6 +1057,14 @@ const handleSubmitReview = async (e) => {
   const production = getProduction(movie);
 
   // Extract YouTube trailer key (checking verified curated list first, then TMDB videos)
+  const vouchRating10 =
+    reviewsList.length > 0
+      ? (reviewsList.reduce((sum, r) => sum + Number(r.rating || 0), 0) /
+          reviewsList.length) *
+        2
+      : 0;
+  const isVerifiedVouch = reviewsList.length > 0 && vouchRating10 >= 9.5;
+
   const trailerKey = (() => {
     if (!movie) return null;
     const cleanTitle = (getTitle(movie) || "").toLowerCase().trim();
@@ -1068,6 +1094,37 @@ const handleSubmitReview = async (e) => {
     if (anyYt) return anyYt.key;
     return null;
   })();
+
+  const activeTrailerKey = trailerKey || fallbackTrailerKey;
+
+  useEffect(() => {
+    setFallbackTrailerKey(null);
+  }, [rawIdentifier]);
+
+  useEffect(() => {
+    if (!movie || trailerKey) return;
+    const mTitle = getTitle(movie);
+    if (!mTitle || mTitle === "Untitled") return;
+    const mYear = getYear(movie);
+
+    let cancelled = false;
+    fetch(
+      `/api/trailer?title=${encodeURIComponent(mTitle)}&year=${encodeURIComponent(
+        mYear && mYear !== "—" ? mYear : ""
+      )}`
+    )
+      .then((r) => (r.ok ? r.json() : { key: null }))
+      .then((d) => {
+        if (!cancelled && d?.key) {
+          setFallbackTrailerKey(d.key);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [movie, trailerKey]);
 
   // Extract verified exact direct watch links for streaming providers
   const watchLinks = (() => {
@@ -1149,8 +1206,8 @@ const handleSubmitReview = async (e) => {
                 <div className="inpage-theater-actions">
                   <a
                     href={
-                      trailerKey
-                        ? `https://www.youtube.com/watch?v=${trailerKey}`
+                      activeTrailerKey
+                        ? `https://www.youtube.com/watch?v=${activeTrailerKey}`
                         : `https://www.youtube.com/results?search_query=${encodeURIComponent(title + " official trailer")}`
                     }
                     target="_blank"
@@ -1197,9 +1254,9 @@ const handleSubmitReview = async (e) => {
               </div>
 
               <div className="inpage-theater-player-frame">
-                {trailerKey ? (
+                {activeTrailerKey ? (
                   <iframe
-                    src={`https://www.youtube-nocookie.com/embed/${trailerKey}?autoplay=1&rel=0`}
+                    src={`https://www.youtube.com/embed/${activeTrailerKey}?autoplay=1&rel=0`}
                     title={`${title} Official Trailer`}
                     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                     allowFullScreen
@@ -1231,20 +1288,51 @@ const handleSubmitReview = async (e) => {
         )}
 
         {/* HERO SECTION */}
-        <section className="product-hero">
+        <section
+          className={`product-hero ${
+            movieSeries?.prequels?.length || movieSeries?.sequels?.length || movieSeries?.prequel || movieSeries?.sequel
+              ? "product-hero-has-series"
+              : ""
+          }`}
+        >
           <div className="product-poster">
             {poster ? (
-              <img src={poster} alt={title} />
+              <img
+                src={poster}
+                alt={title}
+                onError={(e) => {
+                  const cur = e.currentTarget.src;
+                  if (cur.includes("/api/image/omdb")) {
+                    try {
+                      const urlParam = new URL(cur, window.location.origin).searchParams.get("url");
+                      if (urlParam && !cur.includes(urlParam)) {
+                        e.currentTarget.src = urlParam;
+                        return;
+                      }
+                    } catch {}
+                  }
+                  if (cur.includes("/api/image/")) {
+                    const match = cur.match(/\/api\/image\/(w\d+|original)\/(.+)$/);
+                    if (match) {
+                      e.currentTarget.src = `https://image.tmdb.org/t/p/${match[1]}/${match[2]}`;
+                      return;
+                    }
+                  }
+                  e.currentTarget.style.display = "none";
+                }}
+              />
             ) : (
               <div className="movie-card-placeholder">
                 <FaFilm style={{ fontSize: "36px", marginBottom: "8px", opacity: 0.6 }} />
                 <span>No Poster Available</span>
               </div>
             )}
-            <div className="poster-vouch-badge">
-              <FaCheckCircle style={{ color: "#10b981", fontSize: "11px" }} />
-              <span>VERIFIED VOUCH</span>
-            </div>
+            {isVerifiedVouch && (
+              <div className="poster-vouch-badge">
+                <FaCheckCircle style={{ color: "#10b981", fontSize: "11px" }} />
+                <span>VERIFIED VOUCH</span>
+              </div>
+            )}
           </div>
 
           <div className="product-info">
@@ -1355,97 +1443,75 @@ const handleSubmitReview = async (e) => {
               </button>
             </div>
           </div>
-        </section>
 
-        {/* CONSENSUS COMPARISON SECTION (THE USP OF VOUCH) */}
-        <section className="external-reviews">
-          <div className="product-section-heading">
-            <h2>What the world thinks.</h2>
-            <p className="section-subtext">
-              Unified consensus aggregated across trusted critics, global audiences, and verified cinephiles.
-            </p>
-          </div>
+          {(movieSeries?.prequels?.length || movieSeries?.sequels?.length || movieSeries?.prequel || movieSeries?.sequel) && (() => {
+            const prequels = movieSeries.prequels?.length
+              ? movieSeries.prequels
+              : movieSeries.prequel
+              ? [movieSeries.prequel]
+              : [];
+            const sequels = movieSeries.sequels?.length
+              ? movieSeries.sequels
+              : movieSeries.sequel
+              ? [movieSeries.sequel]
+              : [];
+            const entries = [
+              ...prequels.map((item) => ({ label: "Prequel", item })),
+              ...sequels.map((item) => ({ label: "Sequel", item })),
+            ];
 
-          <div className="external-grid">
-            {/* Vouch Score */}
-            <div className="external-card card-vouch">
-              <div className="card-top-tag">
-                <span>VOUCH CONSENSUS</span>
-                <span className="card-beacon-live"></span>
-              </div>
-              <div className="card-score-row">
-                <strong>{rawRating ? `${(rawRating * 0.98).toFixed(1)}` : "4.8"}</strong>
-                <small>/ 10</small>
-              </div>
-              <div className="card-meter-track">
-                <div
-                  className="card-meter-fill fill-vouch"
-                  style={{ width: `${Math.min(100, Math.round((rawRating || 8) * 9.8))}%` }}
-                ></div>
-              </div>
-              <p className="external-verdict">Community Verified</p>
-            </div>
-
-            {/* IMDb Score */}
-            <div className="external-card card-imdb">
-              <div className="card-top-tag">
-                <span className="badge-brand imdb-badge">IMDb</span>
-                <span className="tag-source">Audience</span>
-              </div>
-              <div className="card-score-row">
-                <strong>{scores.imdb.replace("/10", "")}</strong>
-                <small>/ 10</small>
-              </div>
-              <div className="card-meter-track">
-                <div
-                  className="card-meter-fill fill-imdb"
-                  style={{ width: `${Math.min(100, Math.round(Number(scores.imdb.replace("/10", "") || 8) * 10))}%` }}
-                ></div>
-              </div>
-              <p className="external-verdict">Global Audience Score</p>
-            </div>
-
-            {/* Rotten Tomatoes */}
-            <div className="external-card card-rt">
-              <div className="card-top-tag">
-                <span className="badge-brand rt-badge">
-                  <SiRottentomatoes style={{ color: "#fa320a", marginRight: "6px", fontSize: "14px", verticalAlign: "middle" }} />
-                  Rotten Tomatoes
-                </span>
-                <span className="tag-source">Critics</span>
-              </div>
-              <div className="card-score-row">
-                <strong>{scores.rt}</strong>
-                <small>Fresh</small>
-              </div>
-              <div className="card-meter-track">
-                <div
-                  className="card-meter-fill fill-rt"
-                  style={{ width: `${Math.min(100, parseInt(scores.rt, 10) || 85)}%` }}
-                ></div>
-              </div>
-              <p className="external-verdict">Certified Fresh Consensus</p>
-            </div>
-
-            {/* Metacritic */}
-            <div className="external-card card-meta">
-              <div className="card-top-tag">
-                <span className="badge-brand meta-badge">M</span>
-                <span className="tag-source">Metascore</span>
-              </div>
-              <div className="card-score-row">
-                <strong>{scores.metacritic.replace("/100", "")}</strong>
-                <small>/ 100</small>
-              </div>
-              <div className="card-meter-track">
-                <div
-                  className="card-meter-fill fill-meta"
-                  style={{ width: `${Math.min(100, parseInt(scores.metacritic.replace("/100", ""), 10) || 75)}%` }}
-                ></div>
-              </div>
-              <p className="external-verdict">Weighted Critic Average</p>
-            </div>
-          </div>
+            return (
+              <aside className="product-series-sidebar" aria-label="Prequels and Sequels">
+                <div className="product-series-header">
+                  <span className="product-series-kicker">FRANCHISE</span>
+                  <h3 className="product-series-title">{movieSeries.name || "Series"}</h3>
+                </div>
+                <div className="product-series-list">
+                  {entries.map(({ label, item }) => {
+                    const releaseStr = item.releaseDate || item.release_date;
+                    const isUpcoming = Boolean(
+                      item.upcoming ||
+                        (releaseStr && !Number.isNaN(Date.parse(releaseStr)) && Date.parse(releaseStr) > Date.now()) ||
+                        !item.year ||
+                        String(item.year).toUpperCase() === "TBA" ||
+                        Number(item.year) > new Date().getFullYear()
+                    );
+                    return (
+                      <Link
+                        key={`${label}-${item.id}`}
+                        to={getTitleUrl(item)}
+                        state={{ prefillMovie: item }}
+                        className="product-series-card"
+                      >
+                        {item.poster ? (
+                          <img
+                            src={item.poster}
+                            alt={item.title}
+                            className="product-series-thumb"
+                          />
+                        ) : (
+                          <div className="product-series-thumb placeholder" aria-hidden="true">
+                            {(item.title || "?").charAt(0).toUpperCase()}
+                          </div>
+                        )}
+                        <div className="product-series-meta">
+                          <div className="product-series-badges">
+                            <span className="product-series-badge">{label}</span>
+                            {isUpcoming && (
+                              <span className="product-series-badge upcoming">Upcoming</span>
+                            )}
+                          </div>
+                          <strong className="product-series-name">{item.title}</strong>
+                          <span className="product-series-year">{item.year || "TBA"}</span>
+                        </div>
+                        <FaArrowRight className="product-series-arrow" />
+                      </Link>
+                    );
+                  })}
+                </div>
+              </aside>
+            );
+          })()}
         </section>
 
         {/* WHERE TO WATCH STREAMING STRIP */}
@@ -1745,7 +1811,14 @@ const handleSubmitReview = async (e) => {
 
         {/* WRITE A REVIEW MODAL */}
         {showReviewModal && (
-          <div className="modal-backdrop" onClick={() => setShowReviewModal(false)}>
+          <div
+            className="modal-backdrop"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) {
+                setShowReviewModal(false);
+              }
+            }}
+          >
             <div className="modal-content" onClick={(e) => e.stopPropagation()}>
               <div className="modal-header">
                 <h2>Vouch for "{title}"</h2>

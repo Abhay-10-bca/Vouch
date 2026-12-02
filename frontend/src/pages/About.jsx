@@ -21,31 +21,10 @@ function About() {
           </p>
         </section>
 
-        {/* NUMBERS BANNER */}
-        <section className="about-stats-banner">
-          <div className="stat-item">
-            <span className="stat-number">4+</span>
-            <span className="stat-label">Major Sources Aggregated</span>
-          </div>
-          <div className="stat-item">
-            <span className="stat-number">10k+</span>
-            <span className="stat-label">Movies & Shows Indexed</span>
-          </div>
-          <div className="stat-item">
-            <span className="stat-number">100%</span>
-            <span className="stat-label">Zero Sponsored Bias</span>
-          </div>
-          <div className="stat-item">
-            <span className="stat-number">&lt; 1s</span>
-            <span className="stat-label">Consensus Load Time</span>
-          </div>
-        </section>
-
         {/* THE PROBLEM & THE SOLUTION */}
         <section className="about-narrative">
           <div className="narrative-block">
             <div className="narrative-label">
-              <span className="badge-problem">THE PROBLEM</span>
               <h2>Why finding good media is harder than ever.</h2>
             </div>
             <div className="narrative-text">
@@ -65,7 +44,6 @@ function About() {
 
           <div className="narrative-block">
             <div className="narrative-label">
-              <span className="badge-solution">THE VOUCH SOLUTION</span>
               <h2>One unified consensus score you can trust.</h2>
             </div>
             <div className="narrative-text">
@@ -75,7 +53,7 @@ function About() {
                 We don't replace critics or audience scores—we harmonize them.
               </p>
               <p>
-                When someone says they <em>"Vouch"</em> for a title, they stake their credibility on it.
+                When someone says they <em>"Vouch"</em> for a movie, TV show, or game, they stake their credibility on it.
                 No 5-star fluff, no generic stars. Just clear, multi-dimensional perspectives on story,
                 pacing, direction, and replay value.
               </p>
@@ -175,7 +153,7 @@ function About() {
               </p>
             </div>
             <div className="faq-item">
-              <h3>Can I save titles to watch later?</h3>
+              <h3>Can I save movies or TV shows to watch later?</h3>
               <p>
                 Yes! Creating an account allows you to save movies to your personal Watchlist and track
                 reviews from other members whose taste you trust.

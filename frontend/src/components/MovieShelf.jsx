@@ -2,6 +2,7 @@ import React, { useRef, useState, useEffect, useCallback } from "react";
 import { Link } from "react-router-dom";
 import { FaStar, FaChevronLeft, FaChevronRight } from "react-icons/fa";
 import { getTitleUrl } from "../utils/slug";
+import { useVouchReviewSummary, computeCardRating } from "../utils/vouchRating";
 
 function formatShelfImageUrl(raw, title, year) {
   if (!raw) {
@@ -51,6 +52,7 @@ export default function MovieShelf({
   const [activeDash, setActiveDash] = useState(0);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(true);
+  const vouchSummary = useVouchReviewSummary();
 
   const dashCount = 4;
 
@@ -148,7 +150,7 @@ export default function MovieShelf({
               onClick={() => scrollByPages(-1)}
               disabled={!canScrollLeft}
               aria-label="Scroll left"
-              title="Previous titles"
+              title="Previous movies"
             >
               <FaChevronLeft style={{ fontSize: "11px" }} />
             </button>
@@ -158,7 +160,7 @@ export default function MovieShelf({
               onClick={() => scrollByPages(1)}
               disabled={!canScrollRight}
               aria-label="Scroll right"
-              title="More titles"
+              title="More movies"
             >
               <FaChevronRight style={{ fontSize: "11px" }} />
             </button>
@@ -172,6 +174,7 @@ export default function MovieShelf({
           {movies.map((m, index) => {
             const rawImg = m.poster || m.image || m.backdrop || m.backdrop_path;
             const imgSrc = formatShelfImageUrl(rawImg, m.title, m.year);
+            const { rating: displayRating, isVouchRated, vouchCount } = computeCardRating(m, vouchSummary);
 
             return (
               <Link
@@ -227,10 +230,17 @@ export default function MovieShelf({
                   />
 
                   {/* FLOATING RATING BADGE (TOP-LEFT) */}
-                  {m.rating && (
-                    <div className="shelf-card-rating">
+                  {displayRating && (
+                    <div
+                      className={`shelf-card-rating ${isVouchRated ? "vouch-rated" : ""}`}
+                      title={
+                        isVouchRated
+                          ? `Boosted by ${vouchCount} Vouch ${vouchCount === 1 ? "review" : "reviews"}`
+                          : "External consensus rating"
+                      }
+                    >
                       <FaStar style={{ fontSize: "10px" }} />
-                      <span>{m.rating}</span>
+                      <span>{displayRating}</span>
                     </div>
                   )}
 
@@ -269,7 +279,7 @@ export default function MovieShelf({
             type="button"
             className="shelf-edge-peek-btn"
             onClick={() => scrollByPages(1)}
-            aria-label="Next titles"
+            aria-label="Next movies"
           >
             <FaChevronRight style={{ fontSize: "12px" }} />
           </button>

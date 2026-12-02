@@ -1,16 +1,14 @@
 import { useEffect, useState, useRef } from "react";
 import { Link, useNavigate, useLocation } from "react-router-dom";
-import { FaBars, FaTimes, FaSearch, FaCheck, FaBolt, FaArrowRight } from "react-icons/fa";
+import { FaBars, FaTimes, FaSearch } from "react-icons/fa";
 import { supabase } from "../lib/supabase";
 import { useAuthModal } from "../context/AuthModalContext";
-import { useTheme } from "../context/ThemeContext";
-import CoolThemeSwitch from "./CoolThemeSwitch";
+import LogoutConfirmModal from "./LogoutConfirmModal";
 
 function Navbar() {
   const navigate = useNavigate();
   const location = useLocation();
   const { openLogin, openSignup } = useAuthModal();
-  const { isDark, toggleTheme } = useTheme();
 
   const [scrolled, setScrolled] = useState(false);
   const [user, setUser] = useState(null);
@@ -22,9 +20,33 @@ function Navbar() {
 
   // User menu state
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
-  const [showUpgradeModal, setShowUpgradeModal] = useState(false);
+  const [localProfile, setLocalProfile] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem("vouch_user_profile") || "{}");
+    } catch {
+      return {};
+    }
+  });
   const menuRef = useRef(null);
+
+  useEffect(() => {
+    const syncLocalProfile = () => {
+      try {
+        setLocalProfile(JSON.parse(localStorage.getItem("vouch_user_profile") || "{}"));
+      } catch {
+        setLocalProfile({});
+      }
+    };
+    window.addEventListener("vouch-profile-updated", syncLocalProfile);
+    window.addEventListener("storage", syncLocalProfile);
+    return () => {
+      window.removeEventListener("vouch-profile-updated", syncLocalProfile);
+      window.removeEventListener("storage", syncLocalProfile);
+    };
+  }, []);
 
   useEffect(() => {
     const handleScroll = () => {
@@ -81,7 +103,6 @@ function Navbar() {
         if (isInput) document.activeElement.blur();
         setUserMenuOpen(false);
         setShowShortcutsModal(false);
-        setShowUpgradeModal(false);
         return;
       }
 
@@ -89,8 +110,6 @@ function Navbar() {
         if (e.key === "/" || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k")) {
           e.preventDefault();
           searchInputRef.current?.focus();
-        } else if (e.key.toLowerCase() === "t" && !e.metaKey && !e.ctrlKey) {
-          toggleTheme();
         } else if (e.key === "?" && e.shiftKey) {
           setShowShortcutsModal((prev) => !prev);
         }
@@ -99,14 +118,24 @@ function Navbar() {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [toggleTheme]);
+  }, []);
 
-  const handleLogout = async () => {
+  const handleLogoutRequest = () => {
     setUserMenuOpen(false);
-    if (supabase) {
-      await supabase.auth.signOut();
-      setUser(null);
-      navigate("/");
+    setShowLogoutConfirm(true);
+  };
+
+  const handleLogoutConfirm = async () => {
+    setLoggingOut(true);
+    try {
+      if (supabase) {
+        await supabase.auth.signOut();
+        setUser(null);
+        navigate("/");
+      }
+    } finally {
+      setLoggingOut(false);
+      setShowLogoutConfirm(false);
     }
   };
 
@@ -124,28 +153,29 @@ function Navbar() {
   };
 
   const userName =
+    localProfile.name ||
     user?.user_metadata?.display_name ||
     user?.email?.split("@")[0] ||
-    "Cinephile";
+    "User";
 
   const userInitial = userName.charAt(0).toUpperCase() || "U";
 
-  // Use uploaded profile avatar or handsome cinephile portrait default
+  // Match Profile page avatar: custom/uploaded avatar or null (falls back to initial)
   const avatarUrl =
-    user?.user_metadata?.avatar_url ||
-    "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=120&auto=format&fit=crop&q=80";
+    localProfile.avatar_url !== undefined
+      ? localProfile.avatar_url || null
+      : user?.user_metadata?.avatar_url || null;
 
   const isProfileActive = location.pathname === "/profile";
 
   return (
     <>
       <nav className={`navbar ${scrolled ? "navbar-scrolled" : ""}`}>
-        {/* BRAND LOGO + COOL THEME SWITCH */}
+        {/* BRAND LOGO */}
         <div className="nav-brand-group">
           <Link to="/" className="logo">
             VOUCH
           </Link>
-          <CoolThemeSwitch toggleSize={10} />
         </div>
 
         <button
@@ -175,35 +205,19 @@ function Navbar() {
             <div className="category-menu">
               <div className="category-column">
                 <h4>Movies</h4>
-                <Link to="/category/movies/action">Action</Link>
-                <Link to="/category/movies/comedy">Comedy</Link>
-                <Link to="/category/movies/drama">Drama</Link>
-                <Link to="/category/movies/horror">Horror</Link>
-                <Link to="/category/movies/sci-fi">Sci-Fi</Link>
-              </div>
-              <div className="category-column">
-                <h4>Products</h4>
-                <Link to="/category/products/technology">Technology</Link>
-                <Link to="/category/products/fashion">Fashion</Link>
-                <Link to="/category/products/beauty">Beauty</Link>
-                <Link to="/category/products/home">Home</Link>
-                <Link to="/category/products/fitness">Fitness</Link>
+                <Link to="/category/movies/action" onClick={() => setMobileMenuOpen(false)}>Action</Link>
+                <Link to="/category/movies/comedy" onClick={() => setMobileMenuOpen(false)}>Comedy</Link>
+                <Link to="/category/movies/drama" onClick={() => setMobileMenuOpen(false)}>Drama</Link>
+                <Link to="/category/movies/horror" onClick={() => setMobileMenuOpen(false)}>Horror</Link>
+                <Link to="/category/movies/sci-fi" onClick={() => setMobileMenuOpen(false)}>Sci-Fi</Link>
               </div>
               <div className="category-column">
                 <h4>Games</h4>
-                <Link to="/category/games/pc">PC</Link>
-                <Link to="/category/games/playstation">PlayStation</Link>
-                <Link to="/category/games/xbox">Xbox</Link>
-                <Link to="/category/games/nintendo">Nintendo</Link>
-                <Link to="/category/games/mobile">Mobile</Link>
-              </div>
-              <div className="category-column">
-                <h4>Books</h4>
-                <Link to="/category/books/fiction">Fiction</Link>
-                <Link to="/category/books/non-fiction">Non-fiction</Link>
-                <Link to="/category/books/mystery">Mystery</Link>
-                <Link to="/category/books/fantasy">Fantasy</Link>
-                <Link to="/category/books/sci-fi">Sci-Fi</Link>
+                <Link to="/games?platform=PC" onClick={() => setMobileMenuOpen(false)}>PC</Link>
+                <Link to="/games?platform=PlayStation" onClick={() => setMobileMenuOpen(false)}>PlayStation</Link>
+                <Link to="/games?platform=Xbox" onClick={() => setMobileMenuOpen(false)}>Xbox</Link>
+                <Link to="/games?platform=Nintendo%20Switch" onClick={() => setMobileMenuOpen(false)}>Nintendo</Link>
+                <Link to="/games?platform=Mobile" onClick={() => setMobileMenuOpen(false)}>Mobile</Link>
               </div>
             </div>
           </div>
@@ -244,11 +258,11 @@ function Navbar() {
             <input
               ref={searchInputRef}
               type="text"
-              placeholder="Search movies..."
+              placeholder="Search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="nav-search-input"
-              aria-label="Search movies and reviews"
+              aria-label="Search"
             />
             {searchQuery ? (
               <button
@@ -277,20 +291,22 @@ function Navbar() {
                   aria-expanded={userMenuOpen}
                   title={`${userName} (Account menu)`}
                 >
-                  <img
-                    src={avatarUrl}
-                    alt={userName}
-                    className="nav-avatar-photo"
-                    onError={(e) => {
-                      e.currentTarget.style.display = "none";
-                      if (e.currentTarget.nextSibling) {
-                        e.currentTarget.nextSibling.style.display = "flex";
-                      }
-                    }}
-                  />
+                  {avatarUrl ? (
+                    <img
+                      src={avatarUrl}
+                      alt={userName}
+                      className="nav-avatar-photo"
+                      onError={(e) => {
+                        e.currentTarget.style.display = "none";
+                        if (e.currentTarget.nextSibling) {
+                          e.currentTarget.nextSibling.style.display = "flex";
+                        }
+                      }}
+                    />
+                  ) : null}
                   <div
                     className="nav-avatar-initial"
-                    style={{ display: "none" }}
+                    style={{ display: avatarUrl ? "none" : "flex" }}
                   >
                     {userInitial}
                   </div>
@@ -350,64 +366,6 @@ function Navbar() {
                       </span>
                       <span className="user-item-label">Settings</span>
                     </Link>
-
-                    {/* 3. Theme */}
-                    <button
-                      type="button"
-                      className="user-card-item"
-                      onClick={() => {
-                        toggleTheme();
-                      }}
-                      role="menuitem"
-                    >
-                      <span className="user-item-indicator" />
-                      <span className="user-item-icon">
-                        <svg
-                          width="16"
-                          height="16"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="2"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        >
-                          <rect x="2" y="3" width="20" height="14" rx="2" />
-                          <line x1="8" y1="21" x2="16" y2="21" />
-                          <line x1="12" y1="17" x2="12" y2="21" />
-                        </svg>
-                      </span>
-                      <span className="user-item-label">Theme</span>
-                      <span className="user-item-chevron">›</span>
-                    </button>
-
-                    {/* 4. Upgrade */}
-                    <button
-                      type="button"
-                      className="user-card-item"
-                      onClick={() => {
-                        setUserMenuOpen(false);
-                        setShowUpgradeModal(true);
-                      }}
-                      role="menuitem"
-                    >
-                      <span className="user-item-indicator" />
-                      <span className="user-item-icon">
-                        <svg
-                          width="16"
-                          height="16"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="2"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        >
-                          <path d="M12 2v20M2 12h20M4.93 4.93l14.14 14.14M4.93 19.07l14.14-14.14" />
-                        </svg>
-                      </span>
-                      <span className="user-item-label">Upgrade</span>
-                    </button>
 
                     {/* Divider Line */}
                     <div className="user-card-divider" />
@@ -471,7 +429,7 @@ function Navbar() {
                     <button
                       type="button"
                       className="user-card-item logout"
-                      onClick={handleLogout}
+                      onClick={handleLogoutRequest}
                       role="menuitem"
                     >
                       <span className="user-item-indicator" />
@@ -558,12 +516,6 @@ function Navbar() {
                 </div>
               </div>
               <div className="shortcut-row">
-                <span>Toggle Theme (Dark / Light)</span>
-                <div className="shortcut-keys">
-                  <kbd>T</kbd>
-                </div>
-              </div>
-              <div className="shortcut-row">
                 <span>Show Shortcuts menu</span>
                 <div className="shortcut-keys">
                   <kbd>?</kbd>
@@ -580,66 +532,12 @@ function Navbar() {
         </div>
       )}
 
-      {/* UPGRADE / PRO MODAL */}
-      {showUpgradeModal && (
-        <div
-          className="modal-backdrop"
-          onClick={() => setShowUpgradeModal(false)}
-        >
-          <div
-            className="upgrade-modal-card"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="upgrade-header">
-              <div className="upgrade-sparkle-pill">
-                <FaBolt style={{ color: "#f59e0b", marginRight: "5px", fontSize: "12px" }} />
-                VOUCH PRO
-              </div>
-              <button
-                type="button"
-                className="modal-close-btn"
-                onClick={() => setShowUpgradeModal(false)}
-                aria-label="Close upgrade modal"
-              >
-                <FaTimes style={{ fontSize: "14px" }} />
-              </button>
-            </div>
-            <h2>Elevate your cinema journey.</h2>
-            <p className="upgrade-subtitle">
-              Verified review consensus, custom 16:9 shelf curation, and advanced critic badges.
-            </p>
-            <ul className="upgrade-perks">
-              <li>
-                <FaCheck style={{ color: "#10b981", marginRight: "8px", fontSize: "12px" }} />
-                Verified Critic badge on every published vouch
-              </li>
-              <li>
-                <FaCheck style={{ color: "#10b981", marginRight: "8px", fontSize: "12px" }} />
-                Unlimited custom watchlist collections
-              </li>
-              <li>
-                <FaCheck style={{ color: "#10b981", marginRight: "8px", fontSize: "12px" }} />
-                High-priority consensus impact weighting
-              </li>
-              <li>
-                <FaCheck style={{ color: "#10b981", marginRight: "8px", fontSize: "12px" }} />
-                Early screening discussion circles
-              </li>
-            </ul>
-            <button
-              type="button"
-              className="upgrade-action-btn"
-              onClick={() => {
-                setShowUpgradeModal(false);
-                alert("You've been added to the Vouch Pro priority review circle!");
-              }}
-            >
-              <span>Activate Pro Preview (Free)</span>
-              <FaArrowRight style={{ marginLeft: "8px", fontSize: "12px" }} />
-            </button>
-          </div>
-        </div>
-      )}
+      <LogoutConfirmModal
+        isOpen={showLogoutConfirm}
+        onCancel={() => setShowLogoutConfirm(false)}
+        onConfirm={handleLogoutConfirm}
+        loading={loggingOut}
+      />
     </>
   );
 }

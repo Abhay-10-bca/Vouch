@@ -1,13 +1,28 @@
 import { useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, Navigate, useParams } from "react-router-dom";
 import { FaStar, FaArrowRight } from "react-icons/fa";
 import Navbar from "../components/Navbar";
 import SearchBar from "../components/SearchBar";
+import AnimationLoader from "../components/AnimationLoader";
 import { getTitleUrl } from "../utils/slug";
 import { getMoviesByCategory, ALL_CURATED_MOVIES } from "../api/tmdb";
 
+const GAME_PLATFORM_MAP = {
+  pc: "PC",
+  playstation: "PlayStation",
+  xbox: "Xbox",
+  nintendo: "Nintendo Switch",
+  mobile: "Mobile",
+};
+
 function Category() {
   const { category, subcategory } = useParams();
+
+  if (category?.toLowerCase() === "games") {
+    const platform = GAME_PLATFORM_MAP[(subcategory || "").toLowerCase()];
+    const target = platform ? `/games?platform=${encodeURIComponent(platform)}` : "/games";
+    return <Navigate to={target} replace />;
+  }
 
   // Hydrate immediately with matching curated movies to eliminate navigation flash
   const [movies, setMovies] = useState(() => {
@@ -90,8 +105,7 @@ function Category() {
           {/* LOADING */}
           {loading && (
             <div className="category-state">
-              <div className="loading-spinner"></div>
-              <p>Loading {categoryName} movies...</p>
+              <AnimationLoader compact message={`Loading ${categoryName} movies...`} />
             </div>
           )}
 

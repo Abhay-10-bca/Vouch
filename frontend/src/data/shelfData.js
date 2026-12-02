@@ -10,8 +10,8 @@ export const CURATED_SHELVES = {
       year: "2005",
       rating: "9.0",
       media_type: "tv",
-      backdrop: "https://m.media-amazon.com/images/M/MV5BMjA5NjM3NTk1M15BMl5BanBnXkFtZTgwMzg1MzU2NjE@._V1_QL75_UX380_CR0,4,380,562_.jpg",
-      poster: "https://m.media-amazon.com/images/M/MV5BMjA5NjM3NTk1M15BMl5BanBnXkFtZTgwMzg1MzU2NjE@._V1_QL75_UX380_CR0,4,380,562_.jpg",
+      backdrop: "/api/image/w780/vNpuAxGTl9HsUbHqam3E9CzqCvX.jpg",
+      poster: "/api/image/w500/qWnJzyZhyy74gjpSjIXWmuk0ifX.jpg",
       genres: ["Comedy"],
       badge: "EPISODIC DIRECTOR",
       overview: "A mockumentary on a group of typical office workers, where the workday consists of ego clashes, inappropriate behavior, tedium and romance.",
@@ -530,11 +530,40 @@ export const CURATED_SHELVES = {
 export function getShelvesForMovie(movie) {
   const shelves = [];
 
-  // 1. Director Shelf
-  const rawDirector = movie?.Director || movie?.director || "";
+  // 1. Real TMDB Recommendations if available
+  const recs = Array.isArray(movie?.recommendations?.results)
+    ? movie.recommendations.results
+    : [];
+  if (recs.length > 0) {
+    shelves.push({
+      id: "recommended-titles",
+      title: "More Like This",
+      exploreLink: "/search?type=movies",
+      movies: recs
+        .filter((r) => String(r.id) !== String(movie?.id))
+        .slice(0, 15)
+        .map((r) => ({
+          id: r.id,
+          tmdbID: r.id,
+          title: r.title || r.name || "Untitled",
+          year: (r.release_date || r.first_air_date || "").slice(0, 4),
+          rating: r.vote_average ? Number(r.vote_average).toFixed(1) : null,
+          poster: r.poster_path ? `/api/image/w500${r.poster_path}` : null,
+          backdrop: r.backdrop_path ? `/api/image/w780${r.backdrop_path}` : null,
+          media_type: r.media_type || (r.first_air_date ? "tv" : "movie"),
+        })),
+    });
+  }
+
+  // 2. Director Shelf (only when director actually matches a curated filmography)
+  const rawDirector =
+    movie?.Director ||
+    movie?.director ||
+    movie?.credits?.crew?.find((c) => c.job === "Director")?.name ||
+    "";
   let matchedDirector = null;
   for (const name of Object.keys(CURATED_SHELVES)) {
-    if (rawDirector.toLowerCase().includes(name.toLowerCase())) {
+    if (name !== "Trending Masterpieces" && rawDirector.toLowerCase().includes(name.toLowerCase())) {
       matchedDirector = name;
       break;
     }
@@ -547,58 +576,178 @@ export function getShelvesForMovie(movie) {
       exploreLink: `/search?q=${encodeURIComponent(matchedDirector)}`,
       movies: CURATED_SHELVES[matchedDirector].filter((m) => String(m.id) !== String(movie?.id)),
     });
-  } else if (rawDirector && rawDirector !== "N/A" && rawDirector !== "Unknown") {
-    const firstDirector = rawDirector.split(",")[0].trim();
-    shelves.push({
-      id: `director-${firstDirector.toLowerCase().replace(/\s+/g, "-")}`,
-      title: `More from ${firstDirector}`,
-      exploreLink: `/search?q=${encodeURIComponent(firstDirector)}`,
-      movies: CURATED_SHELVES["Trending Masterpieces"],
-    });
-  } else {
-    // Default to Marc Webb or Christopher Nolan as in the reference image
-    shelves.push({
-      id: "director-marc-webb",
-      title: "More from Marc Webb",
-      exploreLink: `/search?q=Marc+Webb`,
-      movies: CURATED_SHELVES["Marc Webb"],
-    });
   }
 
-  // 2. Starring / Actor Shelf
-  const rawActors = movie?.Actors || (movie?.credits?.cast?.[0]?.name) || "";
+  // 3. Lead Actor Shelf (only when actor actually matches a curated filmography)
+  const rawActors = movie?.Actors || movie?.credits?.cast?.[0]?.name || "";
   let matchedActor = null;
   for (const name of Object.keys(CURATED_SHELVES)) {
-    if (rawActors.toLowerCase().includes(name.toLowerCase())) {
+    if (name !== "Trending Masterpieces" && rawActors.toLowerCase().includes(name.toLowerCase())) {
       matchedActor = name;
       break;
     }
   }
 
-  if (matchedActor && CURATED_SHELVES[matchedActor]) {
+  if (matchedActor && CURATED_SHELVES[matchedActor] && matchedActor !== matchedDirector) {
     shelves.push({
       id: `actor-${matchedActor.toLowerCase().replace(/\s+/g, "-")}`,
       title: `Starring ${matchedActor}`,
       exploreLink: `/search?q=${encodeURIComponent(matchedActor)}`,
       movies: CURATED_SHELVES[matchedActor].filter((m) => String(m.id) !== String(movie?.id)),
     });
-  } else if (rawActors && rawActors !== "N/A") {
-    const firstActor = rawActors.split(",")[0].trim();
+  }
+
+  if (shelves.length === 0) {
     shelves.push({
-      id: `actor-${firstActor.toLowerCase().replace(/\s+/g, "-")}`,
-      title: `Starring ${firstActor}`,
-      exploreLink: `/search?q=${encodeURIComponent(firstActor)}`,
-      movies: CURATED_SHELVES["Andrew Garfield"],
-    });
-  } else {
-    shelves.push({
-      id: "actor-andrew-garfield",
-      title: "Starring Andrew Garfield",
-      exploreLink: `/search?q=Andrew+Garfield`,
-      movies: CURATED_SHELVES["Andrew Garfield"],
+      id: "trending-masterpieces",
+      title: "Recommended For You",
+      exploreLink: "/search?type=movies",
+      movies: CURATED_SHELVES["Trending Masterpieces"].filter(
+        (m) => String(m.id) !== String(movie?.id)
+      ),
     });
   }
 
   return shelves;
+}
+
+function isUpcomingPart(p) {
+  if (p?.upcoming) return true;
+  if (p?.release_date) {
+    const parsed = Date.parse(p.release_date);
+    if (!Number.isNaN(parsed)) return parsed > Date.now();
+  }
+  if (!p?.year || String(p.year).toUpperCase() === "TBA") return true;
+  const numYear = Number(p.year);
+  return !Number.isNaN(numYear) && numYear > new Date().getFullYear();
+}
+
+const CURATED_MOVIE_SERIES = [
+  {
+    name: "Dune Collection",
+    parts: [
+      { id: 438631, title: "Dune", year: "2021", poster: "/api/image/w500/d5NXSklXo0qyIYkgV94XAgMIckC.jpg" },
+      { id: 693134, title: "Dune: Part Two", year: "2024", poster: "/api/image/w500/1pdfLvkbY9ohJlCjQH2CZjjYVvJ.jpg" },
+      { id: 1170608, title: "Dune: Part Three", year: "2026", release_date: "2026-12-18", upcoming: true, poster: null },
+    ],
+  },
+  {
+    name: "The Dark Knight Collection",
+    parts: [
+      { id: 272, title: "Batman Begins", year: "2005", poster: "/api/image/w500/4MpN4kIEqUjW8OPtOQJXlTdHiJV.jpg" },
+      { id: 155, title: "The Dark Knight", year: "2008", poster: "/api/image/w500/qJ2tW6WMUDux911r6m7haRef0WH.jpg" },
+      { id: 49026, title: "The Dark Knight Rises", year: "2012", poster: "/api/image/w500/hr0L2aueqlP2BYUblTTjmtn0hw4.jpg" },
+    ],
+  },
+  {
+    name: "The Amazing Spider-Man Collection",
+    parts: [
+      { id: 1930, title: "The Amazing Spider-Man", year: "2012", poster: "/api/image/w500/fSbqPbqXa7ePo8bcnZYN9AHv6zA.jpg" },
+      { id: 102382, title: "The Amazing Spider-Man 2", year: "2014", poster: "/api/image/w500/c3e9e18SSlvFd1cQaGmUj5tqL5P.jpg" },
+    ],
+  },
+  {
+    name: "Spider-Verse Collection",
+    parts: [
+      { id: 324857, title: "Spider-Man: Into the Spider-Verse", year: "2018", poster: "/api/image/w500/iiZZdoQBEYBv6id8su7ImL0oCbD.jpg" },
+      { id: 569094, title: "Spider-Man: Across the Spider-Verse", year: "2023", poster: "/api/image/w500/8Vt6mWEReuy4Of61Lnj5Xj704m8.jpg" },
+      { id: 911916, title: "Spider-Man: Beyond the Spider-Verse", year: "2027", release_date: "2027-06-18", upcoming: true, poster: null },
+    ],
+  },
+  {
+    name: "Blade Runner Collection",
+    parts: [
+      { id: 78, title: "Blade Runner", year: "1982", poster: "/api/image/w500/63N9uy8nd9j7Eog2axPQ8lbr3Wj.jpg" },
+      { id: 335984, title: "Blade Runner 2049", year: "2017", poster: "/api/image/w500/gajva2L0rPYkEWjzgFlBXCAVBE5.jpg" },
+    ],
+  },
+  {
+    name: "John Wick Collection",
+    parts: [
+      { id: 245891, title: "John Wick", year: "2014", poster: "/api/image/w500/fZPSd91yGE9fCcCe6OoQr6E3Bev.jpg" },
+      { id: 324552, title: "John Wick: Chapter 2", year: "2017", poster: "/api/image/w500/hXWBc0ioZP3cN4zCu6SN3YHXZVO.jpg" },
+      { id: 458156, title: "John Wick: Chapter 3 - Parabellum", year: "2019", poster: "/api/image/w500/ziEuG1essDuWuC5lpWUaw1uXY2O.jpg" },
+      { id: 603692, title: "John Wick: Chapter 4", year: "2023", poster: "/api/image/w500/vZloFAK7NmvMGKE7VkF5UHaz0I.jpg" },
+    ],
+  },
+  {
+    name: "The Godfather Collection",
+    parts: [
+      { id: 238, title: "The Godfather", year: "1972", poster: "/api/image/w500/3bhkrj58Vtu7enYsRolD1fZdja1.jpg" },
+      { id: 240, title: "The Godfather Part II", year: "1974", poster: "/api/image/w500/hek3koDUyRQk7FIhPXsa6mT2Zc3.jpg" },
+      { id: 242, title: "The Godfather Part III", year: "1990", poster: "/api/image/w500/lm3pQ2QoQ16pextRsmnUbG2onES.jpg" },
+    ],
+  },
+  {
+    name: "The Matrix Collection",
+    parts: [
+      { id: 603, title: "The Matrix", year: "1999", poster: "/api/image/w500/f89U3ADr1oiB1s9GkdPOEpXUk5H.jpg" },
+      { id: 604, title: "The Matrix Reloaded", year: "2003", poster: "/api/image/w500/9TGHDvWrqKBzwDxDodHYXEmOE6J.jpg" },
+      { id: 605, title: "The Matrix Revolutions", year: "2003", poster: "/api/image/w500/t1wm4PgOQ8e4z1C6tk1yDNrps4T.jpg" },
+    ],
+  },
+  {
+    name: "The Lord of the Rings Collection",
+    parts: [
+      { id: 120, title: "The Lord of the Rings: The Fellowship of the Ring", year: "2001", poster: "/api/image/w500/6oom5QYQ2yQTMJIbnvbkBL9cHo6.jpg" },
+      { id: 121, title: "The Lord of the Rings: The Two Towers", year: "2002", poster: "/api/image/w500/5VTN0pR8gcqV3EPUHHfMGnJYN9L.jpg" },
+      { id: 122, title: "The Lord of the Rings: The Return of the King", year: "2003", poster: "/api/image/w500/rCzpDGLbOoPwLjy3OAm5NUPOTrC.jpg" },
+    ],
+  },
+  {
+    name: "Top Gun Collection",
+    parts: [
+      { id: 744, title: "Top Gun", year: "1986", poster: "/api/image/w500/xUuHj3CgmZQ9P2cMaqQs4J0d4Zc.jpg" },
+      { id: 361743, title: "Top Gun: Maverick", year: "2022", poster: "/api/image/w500/62HCnUTziyWcpDaBO2i1DX17ljH.jpg" },
+    ],
+  },
+  {
+    name: "Gladiator Collection",
+    parts: [
+      { id: 98, title: "Gladiator", year: "2000", poster: "/api/image/w500/ty8TGRuvJLPUmAR1H1nRIsgwvim.jpg" },
+      { id: 558449, title: "Gladiator II", year: "2024", poster: "/api/image/w500/2cxhvwyEwRlysAmRH4iodkvo0z5.jpg" },
+    ],
+  },
+  {
+    name: "Inside Out Collection",
+    parts: [
+      { id: 150540, title: "Inside Out", year: "2015", poster: "/api/image/w500/2H1TmgdfNtsKlU9jKdeNyYL5y8T.jpg" },
+      { id: 1022789, title: "Inside Out 2", year: "2024", poster: "/api/image/w500/vpnVM9B6NMmQpWeZvzLvDESb2QY.jpg" },
+    ],
+  },
+];
+
+export function getCuratedMovieSeries(movie) {
+  const mId = Number(movie?.tmdbID || movie?.id);
+  const mTitle = String(movie?.Title || movie?.title || "")
+    .trim()
+    .toLowerCase();
+
+  for (const col of CURATED_MOVIE_SERIES) {
+    const idx = col.parts.findIndex(
+      (p) =>
+        (mId && Number(p.id) === mId) ||
+        (mTitle && p.title.toLowerCase() === mTitle)
+    );
+    if (idx !== -1) {
+      const mapPart = (p) => ({
+        ...p,
+        type: "movie",
+        upcoming: isUpcomingPart(p),
+      });
+      const prequels = col.parts.slice(0, idx).map(mapPart);
+      const sequels = col.parts.slice(idx + 1).map(mapPart);
+      if (prequels.length > 0 || sequels.length > 0) {
+        return {
+          name: col.name,
+          prequels,
+          sequels,
+          prequel: prequels[prequels.length - 1] || null,
+          sequel: sequels[0] || null,
+        };
+      }
+    }
+  }
+  return null;
 }
 

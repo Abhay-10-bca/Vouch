@@ -1,4 +1,4 @@
-import { useState, useMemo, useId } from "react";
+import { useState, useMemo, useId, useRef } from "react";
 import {
   FaTimes,
   FaCheck,
@@ -33,6 +33,7 @@ function getPasswordStrength(pass) {
 
 export default function AuthModal() {
   const termsId = useId();
+  const pointerStartedOnOverlayRef = useRef(false);
   const { isOpen, mode, setMode, closeAuthModal } = useAuthModal();
 
   // Form fields
@@ -270,7 +271,15 @@ export default function AuthModal() {
   return (
     <div
       className="dialog13-overlay"
-      onClick={closeAuthModal}
+      onMouseDown={(e) => {
+        pointerStartedOnOverlayRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (pointerStartedOnOverlayRef.current && e.target === e.currentTarget) {
+          closeAuthModal();
+        }
+        pointerStartedOnOverlayRef.current = false;
+      }}
       role="dialog"
       aria-modal="true"
     >

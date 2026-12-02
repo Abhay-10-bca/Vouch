@@ -116,6 +116,71 @@ return res.json({ success: true, count: reviews.length, reviews });
   }
 });
 
+// GET REVIEWS SUMMARY (aggregated by movie_id and normalized movie_title)
+router.get("/summary", async (_req, res) => {
+  try {
+    if (!SUPABASE_URL || !SUPABASE_KEY) {
+      return res.json({ success: true, summary: {}, byTitle: {} });
+    }
+
+    const query = new URLSearchParams({
+      select: "movie_id,movie_title,rating",
+    });
+
+    const response = await fetch(
+      `${SUPABASE_URL}/rest/v1/movie_reviews?${query}`,
+      { headers: headers() }
+    );
+
+    if (!response.ok) {
+      return res.json({ success: true, summary: {}, byTitle: {} });
+    }
+
+    const rows = await response.json();
+    const byIdAgg = {};
+    const byTitleAgg = {};
+
+    for (const row of Array.isArray(rows) ? rows : []) {
+      const r = Number(row.rating);
+      if (Number.isNaN(r) || r <= 0) continue;
+
+      if (row.movie_id) {
+        const idKey = String(row.movie_id).trim();
+        if (!byIdAgg[idKey]) byIdAgg[idKey] = { sum: 0, count: 0 };
+        byIdAgg[idKey].sum += r;
+        byIdAgg[idKey].count += 1;
+      }
+
+      if (row.movie_title) {
+        const titleKey = String(row.movie_title).trim().toLowerCase();
+        if (!byTitleAgg[titleKey]) byTitleAgg[titleKey] = { sum: 0, count: 0 };
+        byTitleAgg[titleKey].sum += r;
+        byTitleAgg[titleKey].count += 1;
+      }
+    }
+
+    const formatAgg = (agg) => {
+      const out = {};
+      for (const [k, v] of Object.entries(agg)) {
+        out[k] = {
+          avg10: Number(((v.sum / v.count) * 2).toFixed(1)),
+          count: v.count,
+        };
+      }
+      return out;
+    };
+
+    return res.json({
+      success: true,
+      summary: formatAgg(byIdAgg),
+      byTitle: formatAgg(byTitleAgg),
+    });
+  } catch (error) {
+    console.error("Get reviews summary error:", error);
+    return res.json({ success: true, summary: {}, byTitle: {} });
+  }
+});
+
 // GET ONE REVIEW
 router.get("/:id", async (req, res) => {
   try {

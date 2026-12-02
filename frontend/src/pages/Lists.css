@@ -800,6 +800,30 @@
   color: #1f2937;
 }
 
+[data-theme="light"] .lists-tabs-bar {
+  border-bottom-color: rgba(0, 0, 0, 0.08);
+}
+
+[data-theme="light"] .lists-tab-btn {
+  color: #52525b;
+}
+
+[data-theme="light"] .lists-tab-btn:hover {
+  color: #111827;
+  background: rgba(0, 0, 0, 0.05);
+}
+
+[data-theme="light"] .lists-tab-btn.active {
+  color: #b45309;
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(217, 119, 6, 0.35);
+}
+
+[data-theme="light"] .lists-tab-count {
+  background: rgba(0, 0, 0, 0.08);
+  color: inherit;
+}
+
 [data-theme="light"] .lists-header-left h1 {
   background: linear-gradient(135deg, #111827 30%, #4b5563 100%);
   -webkit-background-clip: text;

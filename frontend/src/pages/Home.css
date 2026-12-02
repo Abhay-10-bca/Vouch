@@ -133,12 +133,18 @@
   gap: 5px;
   background: rgba(0, 0, 0, 0.55);
   backdrop-filter: blur(8px);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  color: #fbbf24;
+  border: 1px solid rgba(161, 161, 170, 0.25);
+  color: #a1a1aa;
   font-size: 13px;
   font-weight: 700;
   padding: 4px 10px;
   border-radius: 9999px;
+}
+
+.slide-rating-pill.vouch-rated {
+  border-color: rgba(255, 84, 54, 0.5);
+  color: #ff684d;
+  background: rgba(24, 12, 12, 0.85);
 }
 
 .slide-rating-pill span.verified {
@@ -414,11 +420,15 @@
 }
 
 .peek-card-rating {
-  color: #fbbf24;
+  color: #a1a1aa;
   font-weight: 700;
   display: inline-flex;
   align-items: center;
   gap: 3px;
+}
+
+.peek-card-rating.vouch-rated {
+  color: #ff684d;
 }
 
 /* =========================================================
@@ -586,11 +596,13 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
   gap: 16px;
+  align-items: stretch;
 }
 
 .home-game-card {
   display: flex;
   flex-direction: column;
+  height: 100%;
   background: #13141c;
   border-radius: 14px;
   overflow: hidden;
@@ -607,15 +619,20 @@
   box-shadow: 0 14px 32px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(139, 92, 246, 0.25);
 }
 
-.game-card-media {
+.home-game-card .game-card-media {
   position: relative;
   width: 100%;
+  padding-top: 0;
   aspect-ratio: 3 / 4;
+  flex-shrink: 0;
   overflow: hidden;
   background: #181924;
 }
 
-.game-card-cover {
+.home-game-card .game-card-media img,
+.home-game-card .game-card-cover {
+  position: static;
+  display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -626,14 +643,14 @@
   transform: scale(1.06);
 }
 
-.game-card-rating-badge {
+.home-game-card .game-card-rating-badge {
   position: absolute;
   top: 9px;
   right: 9px;
   background: rgba(10, 10, 14, 0.85);
   backdrop-filter: blur(8px);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  color: #fbbf24;
+  border: 1px solid rgba(161, 161, 170, 0.25);
+  color: #a1a1aa;
   font-size: 11.5px;
   font-weight: 700;
   padding: 3px 7px;
@@ -643,7 +660,14 @@
   gap: 3px;
 }
 
-.game-card-body {
+.home-game-card .game-card-rating-badge.vouch-rated {
+  border-color: rgba(255, 84, 54, 0.5);
+  color: #ff684d;
+  background: rgba(24, 12, 12, 0.9);
+  box-shadow: 0 2px 10px rgba(255, 84, 54, 0.2);
+}
+
+.home-game-card .game-card-body {
   padding: 12px 14px 14px;
   display: flex;
   flex-direction: column;
@@ -651,7 +675,7 @@
   background: #13141c;
 }
 
-.game-card-title {
+.home-game-card .game-card-title {
   font-size: 14.5px;
   font-weight: 700;
   color: #ffffff;
@@ -662,7 +686,7 @@
   transition: color 0.2s ease;
 }
 
-.game-card-meta {
+.home-game-card .game-card-meta {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -672,11 +696,14 @@
   transition: color 0.2s ease;
 }
 
-.game-card-platforms {
+.home-game-card .game-card-platforms {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
+  margin: 0;
   margin-top: auto;
+  white-space: normal;
+  overflow: visible;
 }
 
 .platform-pill {
@@ -818,29 +845,35 @@
   box-shadow: 0 12px 28px rgba(139, 92, 246, 0.14), 0 0 0 1px rgba(139, 92, 246, 0.3);
 }
 
-[data-theme="light"] .game-card-body {
+[data-theme="light"] .home-game-card .game-card-body {
   background: #ffffff;
 }
 
-[data-theme="light"] .game-card-title {
+[data-theme="light"] .home-game-card .game-card-title {
   color: #18181b;
 }
 
-[data-theme="light"] .game-card-meta {
+[data-theme="light"] .home-game-card .game-card-meta {
   color: #71717a;
 }
 
-[data-theme="light"] .platform-pill {
+[data-theme="light"] .home-game-card .platform-pill {
   background: rgba(0, 0, 0, 0.05);
   border: 1px solid rgba(0, 0, 0, 0.08);
   color: #52525b;
 }
 
-[data-theme="light"] .game-card-rating-badge {
+[data-theme="light"] .home-game-card .game-card-rating-badge {
   background: rgba(255, 255, 255, 0.94);
-  border: 1px solid rgba(217, 119, 6, 0.35);
-  color: #b45309;
+  border: 1px solid rgba(82, 82, 91, 0.25);
+  color: #52525b;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+
+[data-theme="light"] .home-game-card .game-card-rating-badge.vouch-rated {
+  border-color: rgba(255, 84, 54, 0.45);
+  color: #ea3815;
+  background: rgba(255, 245, 243, 0.96);
 }
 
 /* Sources banner in light mode */

@@ -141,6 +141,50 @@ export async function getDiscoverMovies({ genre = "", sortBy = "popularity.desc"
 }
 
 // ============================================================
+// MOST SEARCHED MOVIES (from actual backend search history)
+// ============================================================
+
+export async function getMostSearchedMovies() {
+  try {
+    const response = await fetch(`${API_BASE}/movies/most-searched`);
+    if (response.ok) {
+      const data = await response.json();
+      return {
+        results: Array.isArray(data.results) ? data.results : [],
+        totalTracked: data.totalTracked || 0,
+      };
+    }
+  } catch (err) {
+    console.warn("Failed to load most searched movies:", err);
+  }
+  return { results: [], totalTracked: 0 };
+}
+
+// ============================================================
+// POPULAR GENRES SHELVES (live from TMDB Discover)
+// ============================================================
+
+export async function getPopularGenresShelves(
+  genres = ["action", "sci-fi", "drama", "comedy"]
+) {
+  try {
+    const params = new URLSearchParams({
+      genres: genres.join(","),
+    });
+    const response = await fetch(`${API_BASE}/movies/popular-genres?${params.toString()}`);
+    if (response.ok) {
+      const data = await response.json();
+      if (Array.isArray(data.shelves)) {
+        return data.shelves;
+      }
+    }
+  } catch (err) {
+    console.warn("Failed to load popular genres:", err);
+  }
+  return [];
+}
+
+// ============================================================
 // MOVIES BY CATEGORY (for Category.jsx)
 // ============================================================
 

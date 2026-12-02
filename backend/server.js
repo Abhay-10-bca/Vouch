@@ -1,3 +1,4 @@
+const fs = require("fs");
 const path = require("path");
 const express = require("express");
 const cors = require("cors");
@@ -65,17 +66,30 @@ function isKnownTvShow(idOrSlug) {
   return false;
 }
 
+let tmdbBlockedUntil = 0;
+
 async function tmdbRequest(path) {
   if (!TMDB_TOKEN) {
     throw new Error("TMDB_TOKEN is missing from .env");
   }
+  if (Date.now() < tmdbBlockedUntil) {
+    throw new Error("TMDB temporarily bypassed after timeout");
+  }
 
-  return fetch(`${TMDB_BASE_URL}${path}`, {
-    headers: {
-      Authorization: `Bearer ${TMDB_TOKEN}`,
-      "Content-Type": "application/json",
-    },
-  });
+  try {
+    return await fetch(`${TMDB_BASE_URL}${path}`, {
+      headers: {
+        Authorization: `Bearer ${TMDB_TOKEN}`,
+        "Content-Type": "application/json",
+      },
+      signal: AbortSignal.timeout(2500),
+    });
+  } catch (err) {
+    if (err.name === "TimeoutError" || err.name === "AbortError" || err.cause?.code === "UND_ERR_CONNECT_TIMEOUT") {
+      tmdbBlockedUntil = Date.now() + 60_000;
+    }
+    throw err;
+  }
 }
 
 // ------------------------------------------------------------
@@ -169,14 +183,88 @@ function normalizeTMDBSearchResults(data) {
 
     poster_path: movie.poster_path || null,
 
-    poster: null,
+    poster: movie.poster_path
+      ? `/api/image/w500${movie.poster_path}`
+      : null,
 
     Poster: null,
 
-    type: "movie",
+    rating: movie.vote_average
+      ? Number(movie.vote_average).toFixed(1)
+      : null,
+
+    type: movie.media_type || "movie",
 
     source: "tmdb",
   }));
+}
+
+// ============================================================
+// REAL SEARCH HISTORY TRACKER (PERSISTED TO JSON)
+// ============================================================
+
+const SEARCH_HISTORY_DIR = path.join(__dirname, "data");
+const SEARCH_HISTORY_FILE = path.join(SEARCH_HISTORY_DIR, "search-history.json");
+
+function readSearchHistory() {
+  try {
+    if (!fs.existsSync(SEARCH_HISTORY_FILE)) {
+      return {};
+    }
+    const raw = fs.readFileSync(SEARCH_HISTORY_FILE, "utf8");
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch (err) {
+    console.warn("Failed to read search history:", err.message);
+    return {};
+  }
+}
+
+function writeSearchHistory(history) {
+  try {
+    if (!fs.existsSync(SEARCH_HISTORY_DIR)) {
+      fs.mkdirSync(SEARCH_HISTORY_DIR, { recursive: true });
+    }
+    fs.writeFileSync(SEARCH_HISTORY_FILE, JSON.stringify(history, null, 2), "utf8");
+  } catch (err) {
+    console.warn("Failed to write search history:", err.message);
+  }
+}
+
+function recordMovieSearch(query, results) {
+  const cleanQuery = String(query || "").trim();
+  if (cleanQuery.length < 2 || !Array.isArray(results) || results.length === 0) {
+    return;
+  }
+
+  // Pick the best match with a poster if possible, otherwise the first result
+  const top =
+    results.find((r) => r.poster || r.Poster || r.poster_path) || results[0];
+  if (!top || !top.title) return;
+
+  const key = String(top.id || top.imdbID || top.title).toLowerCase();
+  const history = readSearchHistory();
+  const existing = history[key];
+
+  const poster =
+    top.poster ||
+    (top.Poster && top.Poster !== "N/A" ? top.Poster : null) ||
+    (top.poster_path ? `/api/image/w500${top.poster_path}` : null);
+
+  history[key] = {
+    id: top.id,
+    imdbID: top.imdbID || null,
+    title: top.title,
+    year: top.year || (top.release_date ? top.release_date.slice(0, 4) : ""),
+    rating: top.rating || null,
+    poster: poster || existing?.poster || null,
+    type: top.type || "movie",
+    searchCount: (existing?.searchCount || 0) + 1,
+    lastQuery: cleanQuery,
+    lastSearchedAt: Date.now(),
+  };
+
+  writeSearchHistory(history);
 }
 
 // ============================================================
@@ -237,9 +325,12 @@ app.get("/api/search/movie", async (req, res) => {
             `OMDb returned ${data.Search.length} result(s)`
           );
 
+          const normalized = normalizeOMDbSearchResults(data);
+          recordMovieSearch(query, normalized);
+
           return res.json({
             source: "omdb",
-            results: normalizeOMDbSearchResults(data),
+            results: normalized,
           });
         }
 
@@ -292,9 +383,12 @@ app.get("/api/search/movie", async (req, res) => {
           ),
         };
 
+        const normalized = normalizeTMDBSearchResults(filteredResults);
+        recordMovieSearch(query, normalized);
+
         return res.json({
           source: "tmdb",
-          results: normalizeTMDBSearchResults(filteredResults),
+          results: normalized,
         });
       } catch (error) {
         console.error("TMDB SEARCH ERROR:", error.message, error.cause || "");
@@ -347,6 +441,103 @@ const TMDB_GENRES = {
   war: 10752,
   western: 37,
 };
+
+// ------------------------------------------------------------
+// MOST SEARCHED MOVIES (from actual user searches)
+// ------------------------------------------------------------
+app.get("/api/movies/most-searched", (req, res) => {
+  try {
+    const history = readSearchHistory();
+    const entries = Object.values(history)
+      .sort((a, b) => {
+        if ((b.searchCount || 0) !== (a.searchCount || 0)) {
+          return (b.searchCount || 0) - (a.searchCount || 0);
+        }
+        return (b.lastSearchedAt || 0) - (a.lastSearchedAt || 0);
+      })
+      .slice(0, 15)
+      .map((item) => ({
+        ...item,
+        badge: `${item.searchCount} ${item.searchCount === 1 ? "search" : "searches"}`,
+      }));
+
+    res.json({
+      results: entries,
+      totalTracked: Object.keys(history).length,
+    });
+  } catch (error) {
+    console.error("MOST SEARCHED ERROR:", error);
+    res.status(500).json({ error: error.message, results: [], totalTracked: 0 });
+  }
+});
+
+// ------------------------------------------------------------
+// POPULAR GENRES (live from TMDB Discover)
+// ------------------------------------------------------------
+const POPULAR_GENRE_LIST = [
+  { name: "Action", slug: "action" },
+  { name: "Sci-Fi", slug: "sci-fi" },
+  { name: "Drama", slug: "drama" },
+  { name: "Comedy", slug: "comedy" },
+  { name: "Thriller", slug: "thriller" },
+  { name: "Horror", slug: "horror" },
+];
+
+app.get("/api/movies/popular-genres", async (req, res) => {
+  try {
+    if (!hasTMDB()) {
+      return res.status(503).json({
+        error: "TMDB_TOKEN is required for popular genres.",
+        shelves: [],
+      });
+    }
+
+    const requested = req.query.genres
+      ? String(req.query.genres)
+          .split(",")
+          .map((g) => g.trim().toLowerCase())
+          .filter(Boolean)
+      : ["action", "sci-fi", "drama", "comedy"];
+
+    const genreConfigs = requested
+      .map((slug) => POPULAR_GENRE_LIST.find((g) => g.slug === slug) || { name: slug, slug })
+      .filter((g) => TMDB_GENRES[g.slug]);
+
+    const shelves = await Promise.all(
+      genreConfigs.map(async (g) => {
+        try {
+          const genreId = TMDB_GENRES[g.slug];
+          const response = await tmdbRequest(
+            `/discover/movie?with_genres=${genreId}&sort_by=popularity.desc&include_adult=false&language=en-US&page=1`
+          );
+          if (!response.ok) return { genre: g.name, slug: g.slug, movies: [] };
+          const data = await response.json();
+          const movies = (data.results || []).slice(0, 15).map((m) => ({
+            id: m.id,
+            tmdbID: m.id,
+            title: m.title || "Untitled",
+            year: m.release_date?.slice(0, 4) || "",
+            rating: m.vote_average ? Number(m.vote_average).toFixed(1) : null,
+            poster: m.poster_path ? `/api/image/w500${m.poster_path}` : null,
+            poster_path: m.poster_path || null,
+            genres: [g.name],
+            type: "movie",
+          }));
+          return { genre: g.name, slug: g.slug, movies };
+        } catch {
+          return { genre: g.name, slug: g.slug, movies: [] };
+        }
+      })
+    );
+
+    res.json({
+      shelves: shelves.filter((s) => s.movies.length > 0),
+    });
+  } catch (error) {
+    console.error("POPULAR GENRES ERROR:", error);
+    res.status(500).json({ error: error.message, shelves: [] });
+  }
+});
 
 // ------------------------------------------------------------
 // TRENDING MOVIES
@@ -506,6 +697,198 @@ app.get("/api/movies/category/:subcategory", async (req, res) => {
 // This route automatically determines which database to use.
 //
 
+function isUpcomingRelease(releaseDate, year, explicitFlag = false) {
+  if (explicitFlag) return true;
+  if (releaseDate) {
+    const parsed = Date.parse(releaseDate);
+    if (!Number.isNaN(parsed)) {
+      return parsed > Date.now();
+    }
+  }
+  if (!year || String(year).toUpperCase() === "TBA") return true;
+  const numYear = Number(year);
+  if (!Number.isNaN(numYear) && numYear > new Date().getFullYear()) return true;
+  return false;
+}
+
+const CURATED_MOVIE_SERIES = [
+  {
+    name: "Dune Collection",
+    parts: [
+      { id: 438631, title: "Dune", year: "2021", poster: "/api/image/w500/d5NXSklXo0qyIYkgV94XAgMIckC.jpg" },
+      { id: 693134, title: "Dune: Part Two", year: "2024", poster: "/api/image/w500/1pdfLvkbY9ohJlCjQH2CZjjYVvJ.jpg" },
+      { id: 1170608, title: "Dune: Part Three", year: "2026", release_date: "2026-12-18", upcoming: true, poster: null },
+    ],
+  },
+  {
+    name: "The Dark Knight Collection",
+    parts: [
+      { id: 272, title: "Batman Begins", year: "2005", poster: "/api/image/w500/4MpN4kIEqUjW8OPtOQJXlTdHiJV.jpg" },
+      { id: 155, title: "The Dark Knight", year: "2008", poster: "/api/image/w500/qJ2tW6WMUDux911r6m7haRef0WH.jpg" },
+      { id: 49026, title: "The Dark Knight Rises", year: "2012", poster: "/api/image/w500/hr0L2aueqlP2BYUblTTjmtn0hw4.jpg" },
+    ],
+  },
+  {
+    name: "The Amazing Spider-Man Collection",
+    parts: [
+      { id: 1930, title: "The Amazing Spider-Man", year: "2012", poster: "/api/image/w500/fSbqPbqXa7ePo8bcnZYN9AHv6zA.jpg" },
+      { id: 102382, title: "The Amazing Spider-Man 2", year: "2014", poster: "/api/image/w500/c3e9e18SSlvFd1cQaGmUj5tqL5P.jpg" },
+    ],
+  },
+  {
+    name: "Spider-Verse Collection",
+    parts: [
+      { id: 324857, title: "Spider-Man: Into the Spider-Verse", year: "2018", poster: "/api/image/w500/iiZZdoQBEYBv6id8su7ImL0oCbD.jpg" },
+      { id: 569094, title: "Spider-Man: Across the Spider-Verse", year: "2023", poster: "/api/image/w500/8Vt6mWEReuy4Of61Lnj5Xj704m8.jpg" },
+      { id: 911916, title: "Spider-Man: Beyond the Spider-Verse", year: "2027", release_date: "2027-06-18", upcoming: true, poster: null },
+    ],
+  },
+  {
+    name: "Blade Runner Collection",
+    parts: [
+      { id: 78, title: "Blade Runner", year: "1982", poster: "/api/image/w500/63N9uy8nd9j7Eog2axPQ8lbr3Wj.jpg" },
+      { id: 335984, title: "Blade Runner 2049", year: "2017", poster: "/api/image/w500/gajva2L0rPYkEWjzgFlBXCAVBE5.jpg" },
+    ],
+  },
+  {
+    name: "John Wick Collection",
+    parts: [
+      { id: 245891, title: "John Wick", year: "2014", poster: "/api/image/w500/fZPSd91yGE9fCcCe6OoQr6E3Bev.jpg" },
+      { id: 324552, title: "John Wick: Chapter 2", year: "2017", poster: "/api/image/w500/hXWBc0ioZP3cN4zCu6SN3YHXZVO.jpg" },
+      { id: 458156, title: "John Wick: Chapter 3 - Parabellum", year: "2019", poster: "/api/image/w500/ziEuG1essDuWuC5lpWUaw1uXY2O.jpg" },
+      { id: 603692, title: "John Wick: Chapter 4", year: "2023", poster: "/api/image/w500/vZloFAK7NmvMGKE7VkF5UHaz0I.jpg" },
+    ],
+  },
+  {
+    name: "The Godfather Collection",
+    parts: [
+      { id: 238, title: "The Godfather", year: "1972", poster: "/api/image/w500/3bhkrj58Vtu7enYsRolD1fZdja1.jpg" },
+      { id: 240, title: "The Godfather Part II", year: "1974", poster: "/api/image/w500/hek3koDUyRQk7FIhPXsa6mT2Zc3.jpg" },
+      { id: 242, title: "The Godfather Part III", year: "1990", poster: "/api/image/w500/lm3pQ2QoQ16pextRsmnUbG2onES.jpg" },
+    ],
+  },
+  {
+    name: "The Matrix Collection",
+    parts: [
+      { id: 603, title: "The Matrix", year: "1999", poster: "/api/image/w500/f89U3ADr1oiB1s9GkdPOEpXUk5H.jpg" },
+      { id: 604, title: "The Matrix Reloaded", year: "2003", poster: "/api/image/w500/9TGHDvWrqKBzwDxDodHYXEmOE6J.jpg" },
+      { id: 605, title: "The Matrix Revolutions", year: "2003", poster: "/api/image/w500/t1wm4PgOQ8e4z1C6tk1yDNrps4T.jpg" },
+    ],
+  },
+  {
+    name: "The Lord of the Rings Collection",
+    parts: [
+      { id: 120, title: "The Lord of the Rings: The Fellowship of the Ring", year: "2001", poster: "/api/image/w500/6oom5QYQ2yQTMJIbnvbkBL9cHo6.jpg" },
+      { id: 121, title: "The Lord of the Rings: The Two Towers", year: "2002", poster: "/api/image/w500/5VTN0pR8gcqV3EPUHHfMGnJYN9L.jpg" },
+      { id: 122, title: "The Lord of the Rings: The Return of the King", year: "2003", poster: "/api/image/w500/rCzpDGLbOoPwLjy3OAm5NUPOTrC.jpg" },
+    ],
+  },
+  {
+    name: "Top Gun Collection",
+    parts: [
+      { id: 744, title: "Top Gun", year: "1986", poster: "/api/image/w500/xUuHj3CgmZQ9P2cMaqQs4J0d4Zc.jpg" },
+      { id: 361743, title: "Top Gun: Maverick", year: "2022", poster: "/api/image/w500/62HCnUTziyWcpDaBO2i1DX17ljH.jpg" },
+    ],
+  },
+  {
+    name: "Gladiator Collection",
+    parts: [
+      { id: 98, title: "Gladiator", year: "2000", poster: "/api/image/w500/ty8TGRuvJLPUmAR1H1nRIsgwvim.jpg" },
+      { id: 558449, title: "Gladiator II", year: "2024", poster: "/api/image/w500/2cxhvwyEwRlysAmRH4iodkvo0z5.jpg" },
+    ],
+  },
+  {
+    name: "Inside Out Collection",
+    parts: [
+      { id: 150540, title: "Inside Out", year: "2015", poster: "/api/image/w500/2H1TmgdfNtsKlU9jKdeNyYL5y8T.jpg" },
+      { id: 1022789, title: "Inside Out 2", year: "2024", poster: "/api/image/w500/vpnVM9B6NMmQpWeZvzLvDESb2QY.jpg" },
+    ],
+  },
+];
+
+function getCuratedSeriesFallback(movieData) {
+  const mId = Number(movieData?.tmdbID || movieData?.id);
+  const mTitle = String(movieData?.Title || movieData?.title || "")
+    .trim()
+    .toLowerCase();
+
+  for (const col of CURATED_MOVIE_SERIES) {
+    const idx = col.parts.findIndex(
+      (p) =>
+        (mId && Number(p.id) === mId) ||
+        (mTitle && p.title.toLowerCase() === mTitle)
+    );
+    if (idx !== -1) {
+      const mapCuratedPart = (p) => ({
+        ...p,
+        type: "movie",
+        upcoming: isUpcomingRelease(p.release_date, p.year, p.upcoming),
+      });
+      const prequels = col.parts.slice(0, idx).map(mapCuratedPart);
+      const sequels = col.parts.slice(idx + 1).map(mapCuratedPart);
+      if (prequels.length > 0 || sequels.length > 0) {
+        return {
+          name: col.name,
+          prequels,
+          sequels,
+          prequel: prequels[prequels.length - 1] || null,
+          sequel: sequels[0] || null,
+        };
+      }
+    }
+  }
+  return null;
+}
+
+async function getMovieSeriesLinks(tmdbData) {
+  try {
+    const colId = tmdbData?.belongs_to_collection?.id;
+    if (colId && hasTMDB()) {
+      const colRes = await tmdbRequest(`/collection/${colId}?language=en-US`);
+      if (colRes.ok) {
+        const col = await colRes.json();
+        const parts = Array.isArray(col.parts) ? col.parts : [];
+        if (parts.length >= 2) {
+          const sorted = [...parts].sort((a, b) => {
+            const da = a.release_date ? Date.parse(a.release_date) : Number.MAX_SAFE_INTEGER;
+            const db = b.release_date ? Date.parse(b.release_date) : Number.MAX_SAFE_INTEGER;
+            return da - db;
+          });
+
+          const idx = sorted.findIndex((p) => Number(p.id) === Number(tmdbData.id));
+          if (idx !== -1) {
+            const formatPart = (p) => ({
+              id: p.id,
+              tmdbID: p.id,
+              title: p.title || p.name || "Untitled",
+              year: p.release_date ? p.release_date.slice(0, 4) : "TBA",
+              releaseDate: p.release_date || null,
+              upcoming: isUpcomingRelease(p.release_date, p.release_date?.slice(0, 4)),
+              poster: p.poster_path ? `/api/image/w500${p.poster_path}` : null,
+              type: "movie",
+            });
+
+            const prequels = sorted.slice(0, idx).map(formatPart);
+            const sequels = sorted.slice(idx + 1).map(formatPart);
+            if (prequels.length > 0 || sequels.length > 0) {
+              return {
+                name: col.name || tmdbData.belongs_to_collection.name || "Series",
+                prequels,
+                sequels,
+                prequel: prequels[prequels.length - 1] || null,
+                sequel: sequels[0] || null,
+              };
+            }
+          }
+        }
+      }
+    }
+  } catch (err) {
+    console.warn("Movie series lookup error:", err.message);
+  }
+  return getCuratedSeriesFallback(tmdbData);
+}
+
 app.get(["/api/movie/:id", "/api/tv/:id", "/api/title/:id"], async (req, res) => {
   const movieId = String(req.params.id || "").trim();
 
@@ -575,9 +958,10 @@ app.get(["/api/movie/:id", "/api/tv/:id", "/api/title/:id"], async (req, res) =>
               }
 
               if (tmdbId) {
-                const detailsRes = await tmdbRequest(`/movie/${tmdbId}?append_to_response=credits,videos,recommendations,watch/providers&language=en-US`);
+                const detailsRes = await tmdbRequest(`/movie/${tmdbId}?append_to_response=credits,videos,recommendations,watch/providers&language=en-US&include_video_language=en,null`);
                 if (detailsRes.ok) {
                   const tmdbData = await detailsRes.json();
+                  const series = await getMovieSeriesLinks(tmdbData);
                   return res.json({
                     ...tmdbData,
                     ...data,
@@ -588,6 +972,7 @@ app.get(["/api/movie/:id", "/api/tv/:id", "/api/title/:id"], async (req, res) =>
                     poster_path: tmdbData.poster_path || null,
                     tmdbID: tmdbData.id,
                     id: data.imdbID || tmdbData.id,
+                    series,
                     source: "omdb+tmdb",
                   });
                 }
@@ -601,6 +986,7 @@ app.get(["/api/movie/:id", "/api/tv/:id", "/api/title/:id"], async (req, res) =>
             ...data,
 
             // Helpful metadata for frontend/debugging
+            series: getCuratedSeriesFallback(data),
             source: "omdb",
             id: data.imdbID || movieId,
           });
@@ -683,15 +1069,17 @@ app.get(["/api/movie/:id", "/api/tv/:id", "/api/title/:id"], async (req, res) =>
 
         try {
           const fullRes = await tmdbRequest(
-            `/movie/${movie.id}?append_to_response=credits,videos,recommendations,watch/providers&language=en-US`
+            `/movie/${movie.id}?append_to_response=credits,videos,recommendations,watch/providers&language=en-US&include_video_language=en,null`
           );
           if (fullRes.ok) {
             const detailed = await fullRes.json();
+            const series = await getMovieSeriesLinks(detailed);
             return res.json({
               ...detailed,
               source: "tmdb",
               imdbID: movieId,
               id: detailed.id,
+              series,
               watch_providers: detailed["watch/providers"] || detailed.watch_providers || null,
             });
           }
@@ -751,7 +1139,7 @@ app.get(["/api/movie/:id", "/api/tv/:id", "/api/title/:id"], async (req, res) =>
       let response = await tmdbRequest(
         `/${primaryEndpoint}/${encodeURIComponent(
           effectiveId
-        )}?append_to_response=credits,videos,recommendations,watch/providers&language=en-US`
+        )}?append_to_response=credits,videos,recommendations,watch/providers&language=en-US&include_video_language=en,null`
       );
 
       // If not found in primary endpoint, try the other endpoint
@@ -760,7 +1148,7 @@ app.get(["/api/movie/:id", "/api/tv/:id", "/api/title/:id"], async (req, res) =>
         const fallbackRes = await tmdbRequest(
           `/${fallbackEndpoint}/${encodeURIComponent(
             effectiveId
-          )}?append_to_response=credits,videos,recommendations,watch/providers&language=en-US`
+          )}?append_to_response=credits,videos,recommendations,watch/providers&language=en-US&include_video_language=en,null`
         );
         if (fallbackRes.ok) {
           response = fallbackRes;
@@ -782,6 +1170,7 @@ app.get(["/api/movie/:id", "/api/tv/:id", "/api/title/:id"], async (req, res) =>
       }
 
       const data = await response.json();
+      const series = !isTv ? await getMovieSeriesLinks(data) : null;
 
       return res.json({
         ...data,
@@ -793,6 +1182,7 @@ app.get(["/api/movie/:id", "/api/tv/:id", "/api/title/:id"], async (req, res) =>
         source: "tmdb",
         media_type: isTv ? "tv" : "movie",
         tmdbID: data.id,
+        series,
         watch_providers: data["watch/providers"] || data.watch_providers || null,
       });
     } catch (error) {
@@ -824,9 +1214,10 @@ app.get(["/api/movie/:id", "/api/tv/:id", "/api/title/:id"], async (req, res) =>
               searchData.results.find((r) => r.media_type === "movie" || r.media_type === "tv") ||
               searchData.results[0];
             const endpoint = topMatch.media_type === "tv" ? "tv" : "movie";
-            const detailsRes = await tmdbRequest(`/${endpoint}/${topMatch.id}?append_to_response=credits,videos,recommendations,watch/providers&language=en-US`);
+            const detailsRes = await tmdbRequest(`/${endpoint}/${topMatch.id}?append_to_response=credits,videos,recommendations,watch/providers&language=en-US&include_video_language=en,null`);
             if (detailsRes.ok) {
               const details = await detailsRes.json();
+              const series = endpoint === "movie" ? await getMovieSeriesLinks(details) : null;
               return res.json({
                 ...details,
                 title: details.name || details.title || details.original_name,
@@ -837,6 +1228,7 @@ app.get(["/api/movie/:id", "/api/tv/:id", "/api/title/:id"], async (req, res) =>
                 source: "tmdb",
                 media_type: endpoint,
                 tmdbID: details.id,
+                series,
                 watch_providers: details["watch/providers"] || details.watch_providers || null,
               });
             }
@@ -849,6 +1241,7 @@ app.get(["/api/movie/:id", "/api/tv/:id", "/api/title/:id"], async (req, res) =>
         if (omdbData.Response === "True") {
           return res.json({
             ...omdbData,
+            series: getCuratedSeriesFallback(omdbData),
             source: "omdb",
             id: omdbData.imdbID,
           });
@@ -867,6 +1260,100 @@ app.get(["/api/movie/:id", "/api/tv/:id", "/api/title/:id"], async (req, res) =>
     error:
       "Invalid movie ID. Expected an IMDb ID such as tt0468569 or a numeric TMDB ID.",
   });
+});
+
+// ============================================================
+// TRAILER LOOKUP FALLBACK (TMDB + YouTube search)
+// ============================================================
+
+const trailerCache = new Map();
+
+app.get("/api/trailer", async (req, res) => {
+  try {
+    const title = String(req.query.title || "").trim();
+    const year = String(req.query.year || "").trim();
+    const type = String(req.query.type || "").trim().toLowerCase();
+    if (!title) {
+      return res.json({ key: null, videoId: null });
+    }
+
+    const cacheKey = `${type}|${title.toLowerCase()}|${year}`;
+    if (trailerCache.has(cacheKey)) {
+      const cached = trailerCache.get(cacheKey);
+      return res.json({ key: cached, videoId: cached });
+    }
+
+    let videoKey = null;
+
+    if (type !== "game" && hasTMDB()) {
+      try {
+        const searchRes = await tmdbRequest(
+          `/search/multi?query=${encodeURIComponent(title)}&include_adult=false&language=en-US`
+        );
+        if (searchRes.ok) {
+          const searchData = await searchRes.json();
+          const match = (searchData.results || []).find(
+            (r) => r.media_type === "movie" || r.media_type === "tv"
+          );
+          if (match?.id) {
+            const ep = match.media_type === "tv" ? "tv" : "movie";
+            const vidRes = await tmdbRequest(
+              `/${ep}/${match.id}/videos?include_video_language=en,null`
+            );
+            if (vidRes.ok) {
+              const vidData = await vidRes.json();
+              const vids = vidData.results || [];
+              const found =
+                vids.find((v) => v.site === "YouTube" && v.type === "Trailer" && v.key) ||
+                vids.find((v) => v.site === "YouTube" && v.key);
+              if (found) videoKey = found.key;
+            }
+          }
+        }
+      } catch (e) {
+        console.warn("TMDB trailer lookup error:", e.message);
+      }
+    }
+
+    if (!videoKey) {
+      try {
+        const ytQuery =
+          type === "game"
+            ? `${title} ${year} official game trailer`.trim()
+            : `${title} ${year} official trailer`.trim();
+        const ytRes = await fetch(
+          `https://www.youtube.com/results?search_query=${encodeURIComponent(ytQuery)}`,
+          {
+            headers: {
+              "User-Agent":
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+              "Accept-Language": "en-US,en;q=0.9",
+            },
+          }
+        );
+        if (ytRes.ok) {
+          const html = await ytRes.text();
+          const match = html.match(/"videoId":"([a-zA-Z0-9_-]{11})"/);
+          if (match && match[1]) {
+            videoKey = match[1];
+          }
+        }
+      } catch (e) {
+        console.warn("YouTube trailer fallback error:", e.message);
+      }
+    }
+
+    if (trailerCache.size >= 500) {
+      const firstKey = trailerCache.keys().next().value;
+      trailerCache.delete(firstKey);
+    }
+    trailerCache.set(cacheKey, videoKey);
+
+    return res.json({ key: videoKey, videoId: videoKey });
+  } catch (error) {
+    console.error("TRAILER ENDPOINT ERROR:", error);
+    return res.json({ key: null });
+  }
 });
 
 // ============================================================
@@ -1040,7 +1527,7 @@ app.get("/api/game/:id", async (req, res) => {
       return res.status(400).json({ error: "Invalid game ID." });
     }
 
-    const body = `where id = ${gameId}; fields id,name,summary,storyline,cover.image_id,screenshots.image_id,artworks.image_id,rating,aggregated_rating,genres.name,platforms.name,first_release_date,involved_companies.company.name,involved_companies.developer,involved_companies.publisher,game_modes.name,websites.url,websites.category,slug,videos.video_id;`;
+    const body = `where id = ${gameId}; fields id,name,summary,storyline,cover.image_id,screenshots.image_id,artworks.image_id,rating,aggregated_rating,genres.name,platforms.name,first_release_date,involved_companies.company.name,involved_companies.developer,involved_companies.publisher,game_modes.name,websites.url,websites.category,websites.type,slug,videos.video_id,videos.name,collection,collections,franchises,parent_game.id,parent_game.name,parent_game.first_release_date,parent_game.cover.image_id;`;
     const data = await igdbRequest("games", body);
 
     if (!Array.isArray(data) || data.length === 0) {
@@ -1069,24 +1556,61 @@ app.get("/api/game/:id", async (req, res) => {
       6: "Twitch",
       8: "Instagram",
       9: "YouTube",
-      10: "iPhone / App Store",
+      10: "App Store",
       11: "iPad",
-      12: "Android / Google Play",
+      12: "Google Play",
       13: "Steam",
       14: "Reddit",
       15: "Discord",
-      16: "Google Plus",
-      17: "Tumblr",
-      18: "LinkedIn",
-      19: "Pinterest",
-      20: "SoundCloud",
+      16: "Epic Games",
+      17: "GOG",
+      18: "itch.io",
+      19: "Nintendo",
+      20: "PlayStation",
+      21: "Xbox",
     };
 
+    const inferCategoryFromUrl = (url) => {
+      try {
+        const host = new URL(url).hostname.toLowerCase();
+        if (host.includes("steampowered.com")) return "Steam";
+        if (host.includes("playstation.com")) return "PlayStation";
+        if (host.includes("xbox.com")) return "Xbox";
+        if (host.includes("nintendo.com")) return "Nintendo";
+        if (host.includes("epicgames.com")) return "Epic Games";
+        if (host.includes("gog.com")) return "GOG";
+        if (host.includes("wikipedia.org")) return "Wikipedia";
+        if (host.includes("fandom.com") || host.includes("wikia.com")) return "Fandom Wiki";
+        if (host.includes("youtube.com") || host.includes("youtu.be")) return "YouTube";
+        if (host.includes("twitch.tv")) return "Twitch";
+        if (host.includes("twitter.com") || host === "x.com" || host.endsWith(".x.com")) return "X";
+        if (host.includes("facebook.com")) return "Facebook";
+        if (host.includes("instagram.com")) return "Instagram";
+        if (host.includes("reddit.com")) return "Reddit";
+        if (host.includes("discord.gg") || host.includes("discord.com")) return "Discord";
+        if (host.includes("apps.apple.com")) return "App Store";
+        if (host.includes("play.google.com")) return "Google Play";
+        if (host.includes("itch.io")) return "itch.io";
+        if (host.includes("bsky.app")) return "Bluesky";
+        if (host.includes("tiktok.com")) return "TikTok";
+      } catch {}
+      return "Official Website";
+    };
+
+    const seenUrls = new Set();
     const websites = Array.isArray(g.websites)
-      ? g.websites.map((w) => ({
-          url: w.url,
-          category: categoryNames[w.category] || "Website",
-        }))
+      ? g.websites
+          .filter((w) => {
+            if (!w || !w.url) return false;
+            const norm = w.url.replace(/\/+$/, "").toLowerCase();
+            if (seenUrls.has(norm)) return false;
+            seenUrls.add(norm);
+            return true;
+          })
+          .map((w) => ({
+            url: w.url,
+            category: categoryNames[w.category ?? w.type] || inferCategoryFromUrl(w.url),
+          }))
       : [];
 
     const screenshots = Array.isArray(g.screenshots)
@@ -1103,15 +1627,134 @@ app.get("/api/game/:id", async (req, res) => {
         }))
       : [];
 
-    const videos = Array.isArray(g.videos)
-      ? g.videos.map((v) => v.video_id)
-      : [];
+    const scoreTrailerVideo = (v) => {
+      const name = String(v?.name || "").toLowerCase();
+      if (!name.includes("trailer")) return -1;
+      if (/\b(reaction|parody|fan|review|breakdown|analysis|walkthrough|guide)\b/.test(name)) {
+        return -1;
+      }
+      if (name.includes("official") && (name.includes("launch") || name.includes("reveal") || name.includes("announcement"))) return 5;
+      if (name.includes("official")) return 4;
+      if (name.includes("launch trailer") || name.includes("reveal trailer") || name.includes("announcement trailer") || name.includes("story trailer")) return 3;
+      if (name.includes("teaser")) return 2;
+      return 1;
+    };
+
+    const rawVideos = Array.isArray(g.videos) ? g.videos.filter((v) => v?.video_id) : [];
+    const officialTrailers = rawVideos
+      .map((v) => ({ ...v, _score: scoreTrailerVideo(v) }))
+      .filter((v) => v._score > 0)
+      .sort((a, b) => b._score - a._score);
+
+    const officialTrailer = officialTrailers[0]?.video_id || null;
+    const videos = rawVideos.map((v) => v.video_id);
+
+    // Resolve Prequel & Sequel from IGDB collections or franchises (2-step query so IGDB returns full game metadata)
+    let series = null;
+    try {
+      const colId =
+        (Array.isArray(g.collections) && g.collections[0]) || g.collection || null;
+      const franId = Array.isArray(g.franchises) && g.franchises[0] ? g.franchises[0] : null;
+
+      let groupObj = null;
+      if (colId) {
+        const colData = await igdbRequest(
+          "collections",
+          `where id = ${colId}; fields name,games.id,games.name,games.first_release_date,games.cover.image_id,games.game_type,games.category,games.parent_game;`
+        );
+        if (Array.isArray(colData) && colData[0]?.games?.length > 1) {
+          groupObj = colData[0];
+        }
+      }
+      if (!groupObj && franId) {
+        const franData = await igdbRequest(
+          "franchises",
+          `where id = ${franId}; fields name,games.id,games.name,games.first_release_date,games.cover.image_id,games.game_type,games.category,games.parent_game;`
+        );
+        if (Array.isArray(franData) && franData[0]?.games?.length > 1) {
+          groupObj = franData[0];
+        }
+      }
+
+      if (groupObj && Array.isArray(groupObj.games)) {
+        const seenGameIds = new Set();
+        const mainGames = groupObj.games.filter((item) => {
+          if (!item || !item.id || !item.name || seenGameIds.has(item.id)) return false;
+          const typeVal = item.game_type ?? item.category;
+          const isMainOrCurrent =
+            Number(item.id) === Number(g.id) ||
+            ((typeVal === undefined || typeVal === 0 || typeVal === 8 || typeVal === 9) &&
+              !item.parent_game);
+          if (!isMainOrCurrent) return false;
+          seenGameIds.add(item.id);
+          return true;
+        });
+
+        const sortedGames = mainGames.sort(
+          (a, b) =>
+            (a.first_release_date || Number.MAX_SAFE_INTEGER) -
+            (b.first_release_date || Number.MAX_SAFE_INTEGER)
+        );
+
+        const idx = sortedGames.findIndex((item) => Number(item.id) === Number(g.id));
+        const nowSec = Math.floor(Date.now() / 1000);
+        const formatSeriesGame = (item) =>
+          item
+            ? {
+                id: item.id,
+                name: item.name,
+                year: item.first_release_date
+                  ? new Date(item.first_release_date * 1000).getFullYear()
+                  : "TBA",
+                upcoming: !item.first_release_date || item.first_release_date > nowSec,
+                cover:
+                  formatGameCover(item.cover?.image_id, "cover_small") ||
+                  formatGameCover(item.cover?.image_id, "cover_big"),
+              }
+            : null;
+
+        if (idx !== -1) {
+          const prequels = sortedGames.slice(0, idx).map(formatSeriesGame);
+          const sequels = sortedGames.slice(idx + 1).map(formatSeriesGame);
+          if (prequels.length > 0 || sequels.length > 0) {
+            series = {
+              name: groupObj.name || "Series",
+              prequels,
+              sequels,
+              prequel: prequels[prequels.length - 1] || null,
+              sequel: sequels[0] || null,
+            };
+          }
+        }
+      }
+    } catch (seriesErr) {
+      console.warn("IGDB series lookup error:", seriesErr.message);
+    }
+
+    if (!series && g.parent_game?.id && g.parent_game?.name) {
+      const pEntry = {
+        id: g.parent_game.id,
+        name: g.parent_game.name,
+        year: g.parent_game.first_release_date
+          ? new Date(g.parent_game.first_release_date * 1000).getFullYear()
+          : null,
+        cover: formatGameCover(g.parent_game.cover?.image_id, "cover_small"),
+      };
+      series = {
+        name: "Related Entry",
+        prequels: [pEntry],
+        sequels: [],
+        prequel: pEntry,
+        sequel: null,
+      };
+    }
 
     const result = {
       id: g.id,
       name: g.name,
       title: g.name,
       media_type: "game",
+      series,
       summary: g.summary || "",
       storyline: g.storyline || "",
       cover: formatGameCover(g.cover?.image_id, "cover_big_2x") || formatGameCover(g.cover?.image_id, "cover_big"),
@@ -1134,6 +1777,7 @@ app.get("/api/game/:id", async (req, res) => {
       game_modes: Array.isArray(g.game_modes) ? g.game_modes.map((gm) => gm.name) : [],
       websites,
       videos,
+      officialTrailer,
       slug: g.slug || String(g.id),
     };
 

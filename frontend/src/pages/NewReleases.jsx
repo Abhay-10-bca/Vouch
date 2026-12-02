@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
 import { FaStar, FaArrowRight } from "react-icons/fa";
 import Navbar from "../components/Navbar";
+import AnimationLoader from "../components/AnimationLoader";
 import { getTitleUrl } from "../utils/slug";
 import { getNewReleases, getTrendingMovies, getTMDBImageUrl } from "../api/tmdb";
 
@@ -90,16 +91,13 @@ function NewReleases() {
           </div>
 
           {loading ? (
-            <div className="releases-loading">
-              <div className="loading-spinner"></div>
-              <p>Tracking the latest reviews & box office data...</p>
-            </div>
+            <AnimationLoader compact message="Tracking the latest reviews & box office data..." />
           ) : error ? (
             <div className="releases-error">{error}</div>
           ) : movies.length === 0 ? (
             <div className="releases-empty">
               <h3>No releases found.</h3>
-              <p>Check back shortly for newly scheduled titles.</p>
+              <p>Check back shortly for newly scheduled movies and TV shows.</p>
             </div>
           ) : (
             <div className="releases-grid">

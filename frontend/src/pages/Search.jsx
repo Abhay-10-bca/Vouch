@@ -3,6 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { FaExclamationTriangle, FaFilm, FaRedo, FaUndo, FaStar, FaGamepad } from "react-icons/fa";
 import Navbar from "../components/Navbar";
 import SearchBar from "../components/SearchBar";
+import AnimationLoader from "../components/AnimationLoader";
 import "./Search.css";
 import { getTitleUrl } from "../utils/slug";
 import {
@@ -11,6 +12,7 @@ import {
   FALLBACK_TRENDING,
 } from "../api/tmdb";
 import { searchGames } from "../api/igdb";
+import { useVouchReviewSummary, computeCardRating } from "../utils/vouchRating";
 
 const POPULAR_SUGGESTIONS = [
   "Interstellar",
@@ -87,6 +89,7 @@ function Search() {
   const searchType = searchParams.get("type") || "movies"; // "movies" | "games"
 
   const [inputVal, setInputVal] = useState(currentQuery);
+  const vouchSummary = useVouchReviewSummary();
 
   // Clean up any legacy search keys from sessionStorage
   useEffect(() => {
@@ -341,22 +344,13 @@ function Search() {
           </section>
         )}
 
-        {/* LOADING STATE - SKELETON CARDS */}
+        {/* LOADING STATE */}
         {loading && (
           <section className="search-results-section">
-            <div className="search-loading-header">
-              <div className="loading-spinner"></div>
-              <p>Gathering consensus across review databases for "{currentQuery}"...</p>
-            </div>
-            <div className="search-skeleton-grid">
-              {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
-                <div key={n} className="skeleton-card">
-                  <div className="skeleton-image"></div>
-                  <div className="skeleton-text line-1"></div>
-                  <div className="skeleton-text line-2"></div>
-                </div>
-              ))}
-            </div>
+            <AnimationLoader
+              compact
+              message={`Gathering consensus across review databases for "${currentQuery}"...`}
+            />
           </section>
         )}
 
@@ -388,7 +382,7 @@ function Search() {
             <h3>No {searchType === "games" ? "video games" : "movies or shows"} matched "{currentQuery}"</h3>
             <p>
               {searchType === "movies"
-                ? "Could this title be a video game? Click below to search with the IGDB Gaming API."
+                ? "Could this be a video game? Click below to search with the IGDB Gaming API."
                 : "Looking for a movie or series adaptation? Click below to search TMDB."}
             </p>
             <div style={{ marginTop: "18px", display: "flex", justifyContent: "center", gap: "12px", flexWrap: "wrap" }}>
@@ -437,7 +431,8 @@ function Search() {
                 Results for <strong>"{currentQuery}"</strong>
               </h2>
               <span className="results-count">
-                {filteredAndSortedResults.length} title
+                {filteredAndSortedResults.length}{" "}
+                {searchType === "games" ? "game" : "movie"}
                 {filteredAndSortedResults.length !== 1 ? "s" : ""} found
               </span>
             </div>
@@ -465,7 +460,7 @@ function Search() {
                     const poster = item.cover || item.image;
                     const title = item.name || item.title || "Game";
                     const year = item.year || "—";
-                    const rating = item.rating || "—";
+                    const { rating: displayRating, isVouchRated, vouchCount } = computeCardRating(item, vouchSummary);
 
                     return (
                       <Link
@@ -482,10 +477,17 @@ function Search() {
                               <span>No Cover Available</span>
                             </div>
                           )}
-                          {rating !== "—" && (
-                            <span className="card-badge">
+                          {displayRating && (
+                            <span
+                              className={`card-badge ${isVouchRated ? "vouch-rated" : ""}`}
+                              title={
+                                isVouchRated
+                                  ? `Boosted by ${vouchCount} Vouch ${vouchCount === 1 ? "review" : "reviews"}`
+                                  : "External rating"
+                              }
+                            >
                               <FaStar style={{ fontSize: "10px" }} />
-                              <span>{rating}</span>
+                              <span>{displayRating}</span>
                             </span>
                           )}
                           <span className="card-year-badge">{year !== "—" ? year : "GAME"}</span>
@@ -513,7 +515,12 @@ function Search() {
                   const poster = getPosterUrl(movie);
                   const title = getTitle(movie);
                   const year = getYear(movie);
-                  const rating = getRating(movie);
+                  const extRating = getRating(movie);
+                  const { rating: displayRating, isVouchRated, vouchCount } = computeCardRating(
+                    movie,
+                    vouchSummary,
+                    extRating
+                  );
                   const movieId =
                     movie.id || movie.imdbID || movie.tmdbID;
 
@@ -542,10 +549,17 @@ function Search() {
                             <span>No Poster Available</span>
                           </div>
                         )}
-                        {rating !== "—" && (
-                          <span className="card-badge">
+                        {displayRating && (
+                          <span
+                            className={`card-badge ${isVouchRated ? "vouch-rated" : ""}`}
+                            title={
+                              isVouchRated
+                                ? `Boosted by ${vouchCount} Vouch ${vouchCount === 1 ? "review" : "reviews"}`
+                                : "External consensus rating"
+                            }
+                          >
                             <FaStar style={{ fontSize: "10px" }} />
-                            <span>{rating}</span>
+                            <span>{displayRating}</span>
                           </span>
                         )}
                         <span className="card-year-badge">{year !== "—" ? year : "CINEMA"}</span>
