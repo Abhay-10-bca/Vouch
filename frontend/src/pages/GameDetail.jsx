@@ -40,6 +40,7 @@ import AnimationLoader from "../components/AnimationLoader";
 import { getGameDetails } from "../api/igdb";
 import { supabase } from "../lib/supabase";
 import { useAuthModal } from "../context/AuthModalContext";
+import { extractPosterAccentColor, setGlobalScrollbarColor } from "../utils/posterColor";
 import "./GameDetail.css";
 
 function getWebsiteMeta(url, category) {
@@ -248,6 +249,23 @@ export default function GameDetail() {
       }
     }
   };
+
+  // Sync scrollbar accent color with game cover poster
+  useEffect(() => {
+    let active = true;
+    const coverSrc = game?.cover || game?.image;
+    if (!coverSrc) {
+      setGlobalScrollbarColor(null);
+      return () => setGlobalScrollbarColor(null);
+    }
+    extractPosterAccentColor(coverSrc).then((color) => {
+      if (active) setGlobalScrollbarColor(color);
+    });
+    return () => {
+      active = false;
+      setGlobalScrollbarColor(null);
+    };
+  }, [game?.cover, game?.image]);
 
   // Load reviews from Supabase
   useEffect(() => {

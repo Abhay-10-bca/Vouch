@@ -37,6 +37,7 @@ import {
 } from "../api/tmdb";
 import { getShelvesForMovie, getCuratedMovieSeries, CURATED_SHELVES } from "../data/shelfData";
 import { slugify, getTitleUrl } from "../utils/slug";
+import { extractPosterAccentColor, setGlobalScrollbarColor } from "../utils/posterColor";
 import "./Product.css";
 import {
   getMovieReviews,
@@ -998,6 +999,21 @@ const handleSubmitReview = async (e) => {
   }
 };
 
+  useEffect(() => {
+    let active = true;
+    const posterSrc = movie ? getPosterUrl(movie) : null;
+    if (!posterSrc) {
+      setGlobalScrollbarColor(null);
+      return () => setGlobalScrollbarColor(null);
+    }
+    extractPosterAccentColor(posterSrc).then((color) => {
+      if (active) setGlobalScrollbarColor(color);
+    });
+    return () => {
+      active = false;
+      setGlobalScrollbarColor(null);
+    };
+  }, [movie]);
 
   if (loading) {
     return (

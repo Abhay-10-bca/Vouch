@@ -1,0 +1,122 @@
+{
+  "tt1160419": {
+    "id": "tt1160419",
+    "imdbID": "tt1160419",
+    "title": "Dune",
+    "year": "2021",
+    "rating": null,
+    "poster": "https://m.media-amazon.com/images/M/MV5BNWIyNmU5MGYtZDZmNi00ZjAwLWJlYjgtZTc0ZGIxMDE4ZGYwXkEyXkFqcGc@._V1_QL75_UY562_CR1,0,380,562_.jpg",
+    "type": "movie",
+    "searchCount": 5,
+    "lastQuery": "dune",
+    "lastSearchedAt": 1796225630672
+  },
+  "tt0468569": {
+    "id": "tt0468569",
+    "imdbID": "tt0468569",
+    "title": "The Dark Knight",
+    "year": "2008",
+    "rating": null,
+    "poster": "https://m.media-amazon.com/images/M/MV5BMTMxNTMwODM0NF5BMl5BanBnXkFtZTcwODAyMTk2Mw@@._V1_QL75_UX380_CR0,0,380,562_.jpg",
+    "type": "movie",
+    "searchCount": 2,
+    "lastQuery": "the dark knight",
+    "lastSearchedAt": 1796219417783
+  },
+  "tt1345836": {
+    "id": "tt1345836",
+    "imdbID": "tt1345836",
+    "title": "The Dark Knight Rises",
+    "year": "2012",
+    "rating": null,
+    "poster": "https://m.media-amazon.com/images/M/MV5BMTk4ODQzNDY3Ml5BMl5BanBnXkFtZTcwODA0NTM4Nw@@._V1_QL75_UX380_CR0,0,380,562_.jpg",
+    "type": "movie",
+    "searchCount": 6,
+    "lastQuery": "the dark knight rises",
+    "lastSearchedAt": 1796226090520
+  },
+  "tt3581920": {
+    "id": "tt3581920",
+    "imdbID": "tt3581920",
+    "title": "The Last of Us",
+    "year": "2023–",
+    "rating": null,
+    "poster": "https://m.media-amazon.com/images/M/MV5BYWI3ODJlMzktY2U5NC00ZjdlLWE1MGItNWQxZDk3NWNjN2RhXkEyXkFqcGc@._V1_QL75_UX380_CR0,0,380,562_.jpg",
+    "type": "series",
+    "searchCount": 2,
+    "lastQuery": "last of us",
+    "lastSearchedAt": 1796219604668
+  },
+  "tt2705436": {
+    "id": "tt2705436",
+    "imdbID": "tt2705436",
+    "title": "Italian Spiderman",
+    "year": "2007",
+    "rating": null,
+    "poster": "https://m.media-amazon.com/images/M/MV5BYWNiMmNlNmQtZTI2MS00MzAxLTgxM2QtNDY3ZGQxNDMwZDgzXkEyXkFqcGc@._V1_QL75_UY562_CR9,0,380,562_.jpg",
+    "type": "movie",
+    "searchCount": 4,
+    "lastQuery": "spiderman",
+    "lastSearchedAt": 1796228331605
+  },
+  "tt7908082": {
+    "id": "tt7908082",
+    "imdbID": "tt7908082",
+    "title": "Parker: A SpiderVerse Fan Film",
+    "year": "2019",
+    "rating": null,
+    "poster": "https://m.media-amazon.com/images/M/MV5BNzg3OTk1ODAtYjczZS00MmQyLWIyNTctMDkzYjQ5Y2VlZjJiXkEyXkFqcGdeQXVyMDczOTUwOA@@._V1_SX300.jpg",
+    "type": "movie",
+    "searchCount": 5,
+    "lastQuery": "spiderverse",
+    "lastSearchedAt": 1796225628618
+  },
+  "tt6145852": {
+    "id": "tt6145852",
+    "imdbID": "tt6145852",
+    "title": "GTA VR",
+    "year": "2016",
+    "rating": null,
+    "poster": "https://m.media-amazon.com/images/M/MV5BYTQ5YTRkYTEtZWE4MC00MWUwLTk1MjgtYWFiZGVkMjFiMWMwXkEyXkFqcGc@._V1_SX300.jpg",
+    "type": "movie",
+    "searchCount": 2,
+    "lastQuery": "gta",
+    "lastSearchedAt": 1796225655085
+  },
+  "tt0944947": {
+    "id": "tt0944947",
+    "imdbID": "tt0944947",
+    "title": "Game of Thrones",
+    "year": "2011–2019",
+    "rating": null,
+    "poster": "https://m.media-amazon.com/images/M/MV5BNGYxOGJkMjItZjVkZC00OGEzLWExNjktOTZmNGZhZmRlMTk2XkEyXkFqcGc@._V1_QL75_UX380_CR0,0,380,562_.jpg",
+    "type": "series",
+    "searchCount": 4,
+    "lastQuery": "game of thrones",
+    "lastSearchedAt": 1796228701955
+  },
+  "tt0273253": {
+    "id": "tt0273253",
+    "imdbID": "tt0273253",
+    "title": "Haiku Tunnel",
+    "year": "2001",
+    "rating": null,
+    "poster": "https://m.media-amazon.com/images/M/MV5BNmE5MjMyMGItMzBhOC00NTUwLTlhN2EtNzdhMGU5YmJiZDE5XkEyXkFqcGc@._V1_SX300.jpg",
+    "type": "movie",
+    "searchCount": 2,
+    "lastQuery": "haiku",
+    "lastSearchedAt": 1796228724684
+  },
+  "tt0133093": {
+    "id": "tt0133093",
+    "imdbID": "tt0133093",
+    "title": "The Matrix",
+    "year": "1999",
+    "rating": null,
+    "poster": "https://m.media-amazon.com/images/M/MV5BN2NmN2VhMTQtMDNiOS00NDlhLTliMjgtODE2ZTY0ODQyNDRhXkEyXkFqcGc@._V1_QL75_UX380_CR0,4,380,562_.jpg",
+    "type": "movie",
+    "searchCount": 3,
+    "lastQuery": "The Matrix",
+    "lastSearchedAt": 1796228835522
+  }
+}

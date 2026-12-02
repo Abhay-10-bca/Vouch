@@ -455,11 +455,7 @@ app.get("/api/movies/most-searched", (req, res) => {
         }
         return (b.lastSearchedAt || 0) - (a.lastSearchedAt || 0);
       })
-      .slice(0, 15)
-      .map((item) => ({
-        ...item,
-        badge: `${item.searchCount} ${item.searchCount === 1 ? "search" : "searches"}`,
-      }));
+      .slice(0, 15);
 
     res.json({
       results: entries,
@@ -1839,6 +1835,7 @@ app.get("/api/image/omdb", async (req, res) => {
     const allowedHosts = new Set([
       "m.media-amazon.com",
       "images-na.ssl-images-amazon.com",
+      "images.igdb.com",
     ]);
 
     if (!allowedHosts.has(parsedUrl.hostname)) {
