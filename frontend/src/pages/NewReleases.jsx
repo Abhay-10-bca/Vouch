@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
 import { FaStar, FaArrowRight } from "react-icons/fa";
 import Navbar from "../components/Navbar";
+import AnimationLoader from "../components/AnimationLoader";
 import { getTitleUrl } from "../utils/slug";
 import { getNewReleases, getTrendingMovies, getTMDBImageUrl } from "../api/tmdb";
 
@@ -10,6 +11,16 @@ function NewReleases() {
   const [movies, setMovies] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [brokenPosters, setBrokenPosters] = useState(() => new Set());
+
+  const markPosterBroken = (id) => {
+    setBrokenPosters((prev) => {
+      if (prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -20,15 +31,26 @@ function NewReleases() {
         const data =
           activeTab === "theatres"
             ? await getNewReleases()
-            : await getTrendingMovies("week");
+            : await getTrendingMovies("week", { latestOnly: true });
+
+        const currentYear = new Date().getFullYear();
+        const sixMonthsAgo = Date.now() - 180 * 24 * 60 * 60 * 1000;
+        const latestOnly = (Array.isArray(data) ? data : []).filter((m) => {
+          if (m?.release_date) {
+            const ts = Date.parse(m.release_date);
+            if (!Number.isNaN(ts)) return ts >= sixMonthsAgo;
+          }
+          const y = parseInt(m?.year, 10);
+          return !Number.isNaN(y) && y >= currentYear;
+        });
 
         if (!cancelled) {
-          setMovies(data || []);
+          setMovies(latestOnly);
         }
       } catch (err) {
         if (!cancelled) {
           console.error("Failed to load releases:", err);
-          setError("Could not load latest releases. Showing curated drops.");
+          setError("Could not load latest releases right now.");
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -90,22 +112,21 @@ function NewReleases() {
           </div>
 
           {loading ? (
-            <div className="releases-loading">
-              <div className="loading-spinner"></div>
-              <p>Tracking the latest reviews & box office data...</p>
-            </div>
+            <AnimationLoader compact message="Tracking the latest reviews & box office data..." />
           ) : error ? (
             <div className="releases-error">{error}</div>
           ) : movies.length === 0 ? (
             <div className="releases-empty">
               <h3>No releases found.</h3>
-              <p>Check back shortly for newly scheduled titles.</p>
+              <p>Check back shortly for newly scheduled movies and TV shows.</p>
             </div>
           ) : (
             <div className="releases-grid">
               {movies.map((movie) => {
                 const poster =
                   movie.image ||
+                  movie.poster ||
+                  movie.Poster ||
                   (movie.poster_path ? getTMDBImageUrl(movie.poster_path) : null);
                 const rating =
                   movie.rating ||
@@ -114,7 +135,11 @@ function NewReleases() {
                     : "—");
                 const releaseYear =
                   movie.year ||
-                  (movie.release_date ? movie.release_date.slice(0, 4) : "2024");
+                  (movie.release_date ? movie.release_date.slice(0, 4) : String(new Date().getFullYear()));
+                const isTv =
+                  movie.type === "tv" ||
+                  movie.type === "series" ||
+                  movie.media_type === "tv";
                 const releaseDateFormatted = movie.release_date
                   ? new Date(movie.release_date).toLocaleDateString("en-US", {
                       month: "short",
@@ -126,8 +151,13 @@ function NewReleases() {
                 return (
                   <article key={movie.id} className="release-card">
                     <div className="release-poster">
-                      {poster ? (
-                        <img src={poster} alt={movie.title} loading="lazy" />
+                      {poster && !brokenPosters.has(movie.id) ? (
+                        <img
+                          src={poster}
+                          alt={movie.title}
+                          loading="lazy"
+                          onError={() => markPosterBroken(movie.id)}
+                        />
                       ) : (
                         <div className="release-poster-placeholder">No Poster</div>
                       )}
@@ -139,7 +169,7 @@ function NewReleases() {
 
                     <div className="release-details">
                       <div className="release-tags">
-                        <span className="release-type-badge">THEATRICAL</span>
+                        <span className="release-type-badge">{isTv ? "TV SHOW" : "THEATRICAL"}</span>
                         {releaseDateFormatted && (
                           <span className="release-date-badge">
                             {releaseDateFormatted}
@@ -168,6 +198,7 @@ function NewReleases() {
 
                         <Link
                           to={getTitleUrl(movie)}
+                          state={{ prefillMovie: movie }}
                           className="release-action-link"
                           style={{ display: "inline-flex", alignItems: "center" }}
                         >

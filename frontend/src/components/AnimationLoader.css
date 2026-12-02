@@ -1,0 +1,145 @@
+/* =========================================================
+   FRAMER-INSPIRED ANIMATION LOADER
+   ========================================================= */
+
+.vouch-anim-loader {
+  width: 100%;
+  min-height: 62vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 28px;
+  box-sizing: border-box;
+}
+
+.vouch-anim-loader.compact {
+  min-height: 240px;
+  padding: 28px 20px;
+}
+
+.vouch-anim-loader-inner {
+  width: 100%;
+  max-width: 960px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 36px;
+}
+
+.vouch-anim-loader.compact .vouch-anim-loader-inner {
+  max-width: 720px;
+  gap: 24px;
+}
+
+.vouch-anim-loader-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.vouch-anim-loader-brand {
+  font-family: "Inter", system-ui, -apple-system, sans-serif;
+  font-size: 24px;
+  font-weight: 500;
+  letter-spacing: -0.05em;
+  line-height: 1;
+  color: #f4f4f5;
+  animation: loaderFadeBlurIn 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.vouch-anim-loader-msg {
+  font-size: 13px;
+  font-weight: 500;
+  color: #a1a1aa;
+  letter-spacing: 0.01em;
+}
+
+.vouch-anim-loader-bar-wrap {
+  width: 100%;
+}
+
+.vouch-anim-loader-bar-track {
+  width: 100%;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 999px;
+  overflow: hidden;
+  position: relative;
+}
+
+.vouch-anim-loader-bar-fill {
+  height: 100%;
+  background: #f4f4f5;
+  border-radius: 999px;
+  transition: width 0.08s linear;
+}
+
+.vouch-anim-loader-counter-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 4px;
+  user-select: none;
+}
+
+.vouch-anim-loader-number {
+  font-family: "Inter", system-ui, -apple-system, sans-serif;
+  font-size: clamp(96px, 16vw, 184px);
+  font-weight: 300;
+  letter-spacing: -0.06em;
+  line-height: 0.82;
+  color: #f4f4f5;
+  font-variant-numeric: tabular-nums;
+}
+
+.vouch-anim-loader.compact .vouch-anim-loader-number {
+  font-size: clamp(64px, 10vw, 112px);
+}
+
+.vouch-anim-loader-percent {
+  font-family: "Inter", system-ui, -apple-system, sans-serif;
+  font-size: clamp(26px, 4vw, 44px);
+  font-weight: 300;
+  letter-spacing: -0.04em;
+  line-height: 0.9;
+  color: #f4f4f5;
+  margin-top: 4px;
+}
+
+.vouch-anim-loader.compact .vouch-anim-loader-percent {
+  font-size: clamp(20px, 3vw, 28px);
+}
+
+@keyframes loaderFadeBlurIn {
+  from {
+    opacity: 0;
+    filter: blur(8px);
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: translateY(0);
+  }
+}
+
+/* LIGHT MODE */
+[data-theme="light"] .vouch-anim-loader-brand,
+[data-theme="light"] .vouch-anim-loader-number,
+[data-theme="light"] .vouch-anim-loader-percent {
+  color: #111111;
+}
+
+[data-theme="light"] .vouch-anim-loader-msg {
+  color: #52525b;
+}
+
+[data-theme="light"] .vouch-anim-loader-bar-track {
+  background: rgba(17, 17, 17, 0.12);
+}
+
+[data-theme="light"] .vouch-anim-loader-bar-fill {
+  background: #111111;
+}

@@ -1,9 +1,9 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   FaStar,
   FaTimes,
-  FaCheckCircle,
+  FaCamera,
   FaBookmark,
   FaEye,
   FaHeart,
@@ -13,16 +13,30 @@ import {
   FaUserEdit,
   FaSignOutAlt,
   FaFilm,
+  FaGamepad,
+  FaLayerGroup,
+  FaCalendarAlt,
   FaSlidersH,
+  FaCheckCircle,
 } from "react-icons/fa";
 import Navbar from "../components/Navbar";
+import AvatarCropModal from "../components/AvatarCropModal";
+import LogoutConfirmModal from "../components/LogoutConfirmModal";
+import ConfirmModal from "../components/ConfirmModal";
+import UndoToast from "../components/UndoToast";
 import { supabase } from "../lib/supabase";
 import {
-  getMyMovieReviews,
-  deleteMovieReview,
-  getUserProfile,
-  updateUserProfile,
-} from "../lib/api";
+  getUserMediaLists,
+  addToMediaList,
+  removeFromMediaList,
+  getUserAllReviews,
+  upsertMediaReview,
+  deleteMediaReview,
+  getProfileById,
+  updateProfileById,
+  uploadProfileAvatar,
+  validateUsername,
+} from "../lib/vouchSupabase";
 import { ALL_CURATED_MOVIES, FALLBACK_TRENDING, getTMDBImageUrl } from "../api/tmdb";
 import { CURATED_SHELVES } from "../data/shelfData";
 import { useAuthModal } from "../context/AuthModalContext";
@@ -87,151 +101,120 @@ export default function Profile() {
   const [activeTab, setActiveTab] = useState("watchlist");
   const [sortBy, setSortBy] = useState("default"); // "default" | "rating" | "year"
 
-  // Live storage collections
+  // Live Supabase collections
   const [watchlist, setWatchlist] = useState([]);
-  const [watchedIds, setWatchedIds] = useState([]);
-  const [favoriteIds, setFavoriteIds] = useState([]);
+  const [watchedMovies, setWatchedMovies] = useState([]);
+  const [favoriteMovies, setFavoriteMovies] = useState([]);
+  const [customListsCount, setCustomListsCount] = useState(0);
   const [userReviews, setUserReviews] = useState([]);
+  const [dbProfile, setDbProfile] = useState(null);
+  const [isAvatarModalOpen, setIsAvatarModalOpen] = useState(false);
+  const pointerStartedOnOverlayRef = useRef(false);
 
   // User profile customization
   const [isEditingProfile, setIsEditingProfile] = useState(false);
-  const [customProfile, setCustomProfile] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem("vouch_user_profile") || "{}");
-    } catch {
-      return {};
-    }
-  });
-
+  const [editUsername, setEditUsername] = useState("");
   const [editName, setEditName] = useState("");
   const [editBio, setEditBio] = useState("");
-  const [editGenre, setEditGenre] = useState("");
+  const [profileSaveError, setProfileSaveError] = useState("");
+  const [savingProfile, setSavingProfile] = useState(false);
   const [toastMessage, setToastMessage] = useState(null);
+  const [confirmAction, setConfirmAction] = useState(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+  const toastTimerRef = useRef(null);
 
-  const showToast = (msg) => {
-    setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 2800);
+  const showToast = (msg, options = {}) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    const payload = options?.onUndo ? { message: msg, ...options } : msg;
+    setToastMessage(payload);
+    toastTimerRef.current = setTimeout(() => {
+      setToastMessage(null);
+    }, options?.onUndo ? 6000 : 2800);
   };
 
-  // 1. Sync Supabase user session
+  // 1. Sync Supabase user session + auth state changes
   useEffect(() => {
-    async function initUser() {
-      if (!supabase) {
-        setLoading(false);
-        return;
-      }
-      try {
-        const {
-          data: { session },
-        } = await supabase.auth.getSession();
-        setUser(session?.user ?? null);
-      } catch (err) {
-        console.warn("Auth check warning:", err);
-      } finally {
-        setLoading(false);
-      }
-    }
-    initUser();
-  }, []);
-
-  // 2. Load and sync user collections from localStorage
-  const refreshStorage = () => {
-    try {
-      // A. Watchlist
-      const storedWatchlist = JSON.parse(localStorage.getItem("vouch_watchlist") || "[]");
-      setWatchlist(Array.isArray(storedWatchlist) ? storedWatchlist : []);
-
-      // B. Watched
-      const storedWatched = JSON.parse(localStorage.getItem("vouch_watched") || "[]");
-      setWatchedIds(Array.isArray(storedWatched) ? storedWatched : []);
-
-      // C. Favorites
-      const storedFavs = JSON.parse(localStorage.getItem("vouch_favorites") || "[]");
-      setFavoriteIds(Array.isArray(storedFavs) ? storedFavs : []);
-
-      
-    } catch (e) {
-      console.warn("Storage sync error:", e);
-    }
-  };
-
-  useEffect(() => {
-    refreshStorage();
-    window.addEventListener("storage", refreshStorage);
-    return () => window.removeEventListener("storage", refreshStorage);
-  }, []);
-
-  // Load reviews belonging to the currently logged-in user
-useEffect(() => {
-  let cancelled = false;
-
-  async function loadReviews() {
-    if (!user) {
-      setUserReviews([]);
+    let mounted = true;
+    if (!supabase) {
+      setLoading(false);
       return;
     }
+    supabase.auth
+      .getSession()
+      .then(({ data: { session } }) => {
+        if (mounted) setUser(session?.user ?? null);
+      })
+      .catch((err) => console.warn("Auth check warning:", err))
+      .finally(() => {
+        if (mounted) setLoading(false);
+      });
 
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (mounted) setUser(session?.user ?? null);
+    });
+
+    return () => {
+      mounted = false;
+      subscription?.unsubscribe();
+    };
+  }, []);
+
+  // 2. Load custom lists count from localStorage (custom lists remain local)
+  useEffect(() => {
     try {
-      const reviews = await getMyMovieReviews(user.id);
-
-      if (!cancelled) {
-        setUserReviews(reviews);
-      }
-    } catch (error) {
-      console.error("Failed to load user reviews:", error);
-      if (!cancelled) showToast("Could not load your reviews");
+      const storedLists = JSON.parse(localStorage.getItem("vouch_custom_lists") || "[]");
+      setCustomListsCount(Array.isArray(storedLists) ? storedLists.length : 0);
+    } catch {
+      setCustomListsCount(0);
     }
-  }
+  }, []);
 
-  loadReviews();
+  // 3. Load profile, lists (watchlist/watched/favorites), and movie+game reviews from Supabase
+  useEffect(() => {
+    let cancelled = false;
 
-  return () => {
-    cancelled = true;
-  };
-}, [user]);
+    async function loadUserData() {
+      if (!user) {
+        setWatchlist([]);
+        setWatchedMovies([]);
+        setFavoriteMovies([]);
+        setUserReviews([]);
+        setDbProfile(null);
+        return;
+      }
 
-  // Compute full movie objects for Watched & Favorites
-  const watchedMovies = useMemo(() => {
-    return watchedIds
-      .map((id) => {
-        const info = resolveMovieMetadata(id);
-        if (info) return info;
-        return (
-          watchlist.find((m) => String(m.id) === String(id)) || {
-            id,
-            title: isNaN(Number(id))
-              ? String(id).replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
-              : `Title #${id}`,
-            year: "2024",
-            rating: "8.5",
-            image: "https://image.tmdb.org/t/p/w500/1pdfLvkbY9ohJlCjQH2CZjjYVvJ.jpg",
-            genres: ["Film"],
+      try {
+        const [listsRes, reviewsRes, profileRes] = await Promise.allSettled([
+          getUserMediaLists(user.id),
+          getUserAllReviews(user.id),
+          getProfileById(user.id),
+        ]);
+
+        if (!cancelled) {
+          if (listsRes.status === "fulfilled" && listsRes.value) {
+            setWatchlist(listsRes.value.watchlist || []);
+            setWatchedMovies(listsRes.value.watched || []);
+            setFavoriteMovies(listsRes.value.favorites || []);
           }
-        );
-      })
-      .filter(Boolean);
-  }, [watchedIds, watchlist]);
-
-  const favoriteMovies = useMemo(() => {
-    return favoriteIds
-      .map((id) => {
-        const info = resolveMovieMetadata(id);
-        if (info) return info;
-        return (
-          watchlist.find((m) => String(m.id) === String(id)) || {
-            id,
-            title: isNaN(Number(id))
-              ? String(id).replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
-              : `Title #${id}`,
-            year: "2024",
-            rating: "9.0",
-            image: "https://image.tmdb.org/t/p/w500/qJ2tW6WMUDux911r6m7haRef0WH.jpg",
-            genres: ["Featured"],
+          if (reviewsRes.status === "fulfilled") {
+            setUserReviews(reviewsRes.value || []);
           }
-        );
-      })
-      .filter(Boolean);
-  }, [favoriteIds, watchlist]);
+          if (profileRes.status === "fulfilled" && profileRes.value) {
+            setDbProfile(profileRes.value);
+          }
+        }
+      } catch (error) {
+        console.error("Failed to load user data:", error);
+        if (!cancelled) showToast("Could not load your profile data");
+      }
+    }
+
+    loadUserData();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
 
   // Sorting helper for card grids
   const sortMoviesList = (list) => {
@@ -245,48 +228,122 @@ useEffect(() => {
     return copy;
   };
 
-  // Actions
-  const handleRemoveFromWatchlist = (e, movieId) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const updated = watchlist.filter((m) => String(m.id) !== String(movieId));
-    setWatchlist(updated);
-    localStorage.setItem("vouch_watchlist", JSON.stringify(updated));
-    showToast("Removed from Watchlist");
+  // Actions (confirmed + undoable)
+  const removeListItemWithUndo = (item, listType, label, setter) => {
+    if (!user) return openLogin();
+    const mediaId = String(item.movie_id || item.id);
+    const mediaType = item.media_type || "movie";
+
+    setConfirmAction({
+      title: `Remove from ${label}`,
+      message: `Remove "${item.title}" from your ${label}?`,
+      confirmLabel: "Remove",
+      onConfirm: async () => {
+        setConfirmBusy(true);
+        try {
+          await removeFromMediaList({
+            userId: user.id,
+            mediaId,
+            mediaType,
+            listType,
+          });
+          setter((list) =>
+            list.filter((m) => !(String(m.movie_id || m.id) === mediaId && (m.media_type || "movie") === mediaType))
+          );
+          setConfirmAction(null);
+          showToast(`Removed from ${label}`, {
+            onUndo: async () => {
+              try {
+                const restored = await addToMediaList({
+                  userId: user.id,
+                  mediaId,
+                  mediaType,
+                  listType,
+                  movieData: item,
+                });
+                setter((list) => [restored, ...list]);
+                showToast(`Restored to ${label}`);
+              } catch (err) {
+                showToast(err.message || `Could not restore to ${label}`);
+              }
+            },
+          });
+        } catch (err) {
+          showToast(err.message || `Could not remove from ${label}`);
+        } finally {
+          setConfirmBusy(false);
+        }
+      },
+    });
   };
 
-  const handleRemoveFromWatched = (e, movieId) => {
+  const handleRemoveFromWatchlist = (e, item) => {
     e.preventDefault();
     e.stopPropagation();
-    const updated = watchedIds.filter((id) => String(id) !== String(movieId));
-    setWatchedIds(updated);
-    localStorage.setItem("vouch_watched", JSON.stringify(updated));
-    showToast("Removed from Watched History");
+    removeListItemWithUndo(item, "watchlist", "Watchlist", setWatchlist);
   };
 
-  const handleRemoveFromFavorites = (e, movieId) => {
+  const handleRemoveFromWatched = (e, item) => {
     e.preventDefault();
     e.stopPropagation();
-    const updated = favoriteIds.filter((id) => String(id) !== String(movieId));
-    setFavoriteIds(updated);
-    localStorage.setItem("vouch_favorites", JSON.stringify(updated));
-    showToast("Removed from Favorites");
+    removeListItemWithUndo(item, "watched", "Watched History", setWatchedMovies);
   };
 
-  const handleDeleteReview = async (reviewId) => {
-  try {
-    await deleteMovieReview(reviewId);
+  const handleRemoveFromFavorites = (e, item) => {
+    e.preventDefault();
+    e.stopPropagation();
+    removeListItemWithUndo(item, "favorites", "Favourites", setFavoriteMovies);
+  };
 
-    setUserReviews((previous) =>
-      previous.filter((review) => review.id !== reviewId)
-    );
+  const handleDeleteReview = (revOrId) => {
+    if (!user) return openLogin();
+    const rev =
+      typeof revOrId === "object" && revOrId?.id
+        ? revOrId
+        : userReviews.find((r) => r.id === revOrId);
+    if (!rev) return;
 
-    showToast("Review deleted successfully");
-  } catch (error) {
-    console.error("Review deletion failed:", error);
-    showToast(error.message || "Could not delete review");
-  }
-};
+    setConfirmAction({
+      title: "Delete Review",
+      message: `Are you sure you want to delete your ${rev.displayRating10 ?? rev.rating}/10 vouch for "${rev.movieTitle}"?`,
+      confirmLabel: "Delete Review",
+      onConfirm: async () => {
+        setConfirmBusy(true);
+        try {
+          await deleteMediaReview({ userId: user.id, reviewId: rev.id });
+          setUserReviews((previous) => previous.filter((r) => r.id !== rev.id));
+          setConfirmAction(null);
+          showToast("Review deleted", {
+            onUndo: async () => {
+              try {
+                const restored = await upsertMediaReview({
+                  userId: user.id,
+                  mediaId: rev.movieId,
+                  mediaType: rev.mediaType || "movie",
+                  movieTitle: rev.movieTitle,
+                  rating: rev.displayRating10 ?? rev.rating,
+                  title: rev.title,
+                  reviewText: rev.text || rev.review_text || "",
+                });
+                setUserReviews((previous) => [
+                  restored,
+                  ...previous.filter((r) => r.id !== restored.id),
+                ]);
+                showToast("Review restored");
+              } catch (err) {
+                showToast(err.message || "Could not restore review");
+              }
+            },
+          });
+        } catch (error) {
+          console.error("Review deletion failed:", error);
+          showToast(error.message || "Could not delete review");
+        } finally {
+          setConfirmBusy(false);
+        }
+      },
+    });
+  };
 
   const handleShareProfile = () => {
     try {
@@ -298,47 +355,198 @@ useEffect(() => {
   };
 
   const handleOpenEdit = () => {
-    setEditName(customProfile.name || displayName);
-    setEditBio(customProfile.bio || defaultBio);
-    setEditGenre(customProfile.genre || "Sci-Fi & Thrillers");
+    if (!user) return openLogin();
+    setProfileSaveError("");
+    setEditUsername(dbProfile?.username || user?.user_metadata?.username || "");
+    setEditName(dbProfile?.display_name || displayName);
+    setEditBio(dbProfile?.bio || "");
     setIsEditingProfile(true);
   };
 
-  const handleSaveProfile = (e) => {
+  const handleSaveProfile = async (e) => {
     e.preventDefault();
-    const updated = {
-      ...customProfile,
-      name: editName.trim() || displayName,
-      bio: editBio.trim() || defaultBio,
-      genre: editGenre.trim() || "Cinema Enthusiast",
-    };
-    setCustomProfile(updated);
-    localStorage.setItem("vouch_user_profile", JSON.stringify(updated));
-    setIsEditingProfile(false);
-    showToast("Profile updated successfully!");
-  };
+    if (!user) return openLogin();
+    setProfileSaveError("");
 
-  const handleLogout = async () => {
-    if (supabase) {
-      await supabase.auth.signOut();
-      navigate("/");
+    const usernameCheck = validateUsername(editUsername);
+    if (!usernameCheck.valid) {
+      setProfileSaveError(usernameCheck.error);
+      return;
+    }
+
+    const nextName = editName.trim() || usernameCheck.value;
+    const nextBio = editBio.trim();
+
+    setSavingProfile(true);
+    try {
+      const saved = await updateProfileById(user.id, {
+        username: usernameCheck.value,
+        display_name: nextName,
+        bio: nextBio,
+      });
+      if (saved) setDbProfile(saved);
+      setIsEditingProfile(false);
+      showToast("Profile updated successfully!");
+    } catch (err) {
+      console.error("Profile update failed:", err);
+      setProfileSaveError(err.message || "Could not update profile.");
+    } finally {
+      setSavingProfile(false);
     }
   };
 
-  // Display fields
+  const handleSaveAvatar = async (dataUrl) => {
+    if (!user) return openLogin();
+    setIsAvatarModalOpen(false);
+    try {
+      const saved = await uploadProfileAvatar(user.id, dataUrl);
+      if (saved) setDbProfile(saved);
+      showToast("Profile photo updated!");
+    } catch (err) {
+      console.error("Avatar upload failed:", err);
+      showToast(err.message || "Could not upload profile photo");
+    }
+  };
+
+  const handleRemoveAvatar = () => {
+    if (!user) return openLogin();
+    const previousAvatar = dbProfile?.avatar_url || null;
+    setIsAvatarModalOpen(false);
+    setConfirmAction({
+      title: "Remove Profile Photo",
+      message: "Are you sure you want to remove your profile photo?",
+      confirmLabel: "Remove Photo",
+      onConfirm: async () => {
+        setConfirmBusy(true);
+        try {
+          const saved = await updateProfileById(user.id, { avatar_url: null });
+          if (saved) setDbProfile(saved);
+          setConfirmAction(null);
+          showToast("Profile photo removed", {
+            onUndo: previousAvatar
+              ? async () => {
+                  try {
+                    const restored = await updateProfileById(user.id, { avatar_url: previousAvatar });
+                    if (restored) setDbProfile(restored);
+                    showToast("Profile photo restored");
+                  } catch (err) {
+                    showToast(err.message || "Could not restore photo");
+                  }
+                }
+              : undefined,
+          });
+        } catch (err) {
+          console.error("Avatar removal failed:", err);
+          showToast(err.message || "Could not remove profile photo");
+        } finally {
+          setConfirmBusy(false);
+        }
+      },
+    });
+  };
+
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+
+  const handleLogout = async () => {
+    setLoggingOut(true);
+    try {
+      if (supabase) {
+        await supabase.auth.signOut();
+        navigate("/");
+      }
+    } finally {
+      setLoggingOut(false);
+      setShowLogoutConfirm(false);
+    }
+  };
+
+  // Display fields (real Supabase profile data)
   const displayName =
-    customProfile.name ||
+    dbProfile?.display_name ||
+    dbProfile?.username ||
     user?.user_metadata?.display_name ||
+    user?.user_metadata?.full_name ||
     user?.email?.split("@")[0] ||
-    "Film Enthusiast";
+    "Guest";
+
+  const avatarUrl =
+    dbProfile?.avatar_url ||
+    user?.user_metadata?.avatar_url ||
+    user?.user_metadata?.picture ||
+    null;
 
   const userInitial = displayName.charAt(0).toUpperCase();
-  const userHandle = `@${displayName.toLowerCase().replace(/[^a-z0-9]/g, "")}`;
-  const userEmail = user?.email || "guest@vouch.media";
-  const defaultBio =
-    "Curating authentic movie opinions, ranking masterworks, and exploring cinematic storytelling.";
-  const displayBio = customProfile.bio || defaultBio;
-  const favoriteGenre = customProfile.genre || "Sci-Fi & Modern Classics";
+  const userHandle = dbProfile?.username
+    ? `@${dbProfile.username}`
+    : `@${displayName.toLowerCase().replace(/[^a-z0-9]/g, "") || "user"}`;
+  const userEmail = user?.email || null;
+  const displayBio = dbProfile?.bio || "";
+
+  const allVouches = useMemo(() => {
+    return (userReviews || [])
+      .map((r) => ({
+        ...r,
+        kind: r.mediaType === "game" ? "game" : "movie",
+        gameId: r.mediaType === "game" ? r.movieId : null,
+        sortTime: r.createdAt ? Date.parse(r.createdAt) : 0,
+        displayRating10: Number(r.rating ?? 0),
+      }))
+      .sort((a, b) => b.sortTime - a.sortTime);
+  }, [userReviews]);
+
+  const avgVouchScore = useMemo(() => {
+    if (allVouches.length === 0) return "—";
+    const sum = allVouches.reduce((acc, v) => acc + (v.displayRating10 || 0), 0);
+    return `${(sum / allVouches.length).toFixed(1)} / 10`;
+  }, [allVouches]);
+
+  const uniqueTrackedCount = useMemo(() => {
+    const ids = new Set([
+      ...watchlist.map((m) => `${m.media_type || "movie"}:${m.movie_id || m.id}`),
+      ...watchedMovies.map((m) => `${m.media_type || "movie"}:${m.movie_id || m.id}`),
+      ...favoriteMovies.map((m) => `${m.media_type || "movie"}:${m.movie_id || m.id}`),
+    ]);
+    return ids.size;
+  }, [watchlist, watchedMovies, favoriteMovies]);
+
+  const memberSince = useMemo(() => {
+    if (!user?.created_at) return "Guest";
+    return new Date(user.created_at).toLocaleDateString("en-US", {
+      month: "short",
+      year: "numeric",
+    });
+  }, [user]);
+
+  if (!loading && !user) {
+    return (
+      <div className="site">
+        <Navbar />
+        <main className="profile-page-modern">
+          <div className="profile-container">
+            <div className="profile-empty-panel" style={{ marginTop: "48px" }}>
+              <div className="profile-empty-icon">
+                <FaUserEdit />
+              </div>
+              <h3>Sign in to view your Profile</h3>
+              <p>
+                Access your Watchlist, Watched history, Favourites, and community Vouches across movies, TV shows, and games.
+              </p>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={openLogin}
+                style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}
+              >
+                <span>Sign In to Vouch</span>
+                <FaArrowRight style={{ fontSize: "12px" }} />
+              </button>
+            </div>
+          </div>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="site">
@@ -348,81 +556,89 @@ useEffect(() => {
         <div className="profile-container">
           {/* 1. HERO PROFILE CARD */}
           <section className="profile-card-glass">
-            <div className="profile-card-glow" />
-
             <div className="profile-avatar-wrap">
-              <div className="profile-avatar-core">{userInitial}</div>
+              <button
+                type="button"
+                className="profile-avatar-edit-trigger"
+                onClick={() => setIsAvatarModalOpen(true)}
+                title="Change or crop profile photo"
+                aria-label="Edit profile photo"
+              >
+                {avatarUrl ? (
+                  <img
+                    src={avatarUrl}
+                    alt={displayName}
+                    className="profile-avatar-core"
+                    style={{ objectFit: "cover" }}
+                  />
+                ) : (
+                  <div className="profile-avatar-core">{userInitial}</div>
+                )}
+                <span className="profile-avatar-hover-badge">
+                  <FaCamera />
+                </span>
+              </button>
               <div className="profile-online-dot" title="Active on Vouch" />
             </div>
 
             <div className="profile-details-col">
               <div className="profile-title-row">
                 <h1>{displayName}</h1>
-                <span className="profile-badge-pill">
-                  <FaCheckCircle style={{ fontSize: "12px" }} />
-                  Verified Critic
-                </span>
               </div>
 
               <div className="profile-submeta-row">
                 <span className="profile-handle-tag">{userHandle}</span>
-                <span className="profile-email-tag">{userEmail}</span>
-                <span className="profile-badge-pill" style={{ color: "#f59e0b", borderColor: "rgba(245, 158, 11, 0.3)", background: "rgba(245, 158, 11, 0.1)" }}>
-                  <FaFilm style={{ fontSize: "11px" }} />
-                  {favoriteGenre}
-                </span>
+                {userEmail && <span className="profile-email-tag">{userEmail}</span>}
               </div>
 
-              <p className="profile-bio-text">{displayBio}</p>
+              {displayBio && <p className="profile-bio-text">{displayBio}</p>}
 
-              {/* Actionable Metrics Bar */}
+              {/* Unique Insights Bar (non-repeated stats) */}
               <div className="profile-metrics-row">
                 <div
                   className="profile-metric-card"
-                  onClick={() => setActiveTab("watchlist")}
-                  title="View Saved Watchlist"
-                >
-                  <div className="profile-metric-header">
-                    <span>Watchlist</span>
-                    <FaBookmark className="profile-metric-icon" />
-                  </div>
-                  <span className="profile-metric-number">{watchlist.length}</span>
-                </div>
-
-                <div
-                  className="profile-metric-card"
-                  onClick={() => setActiveTab("watched")}
-                  title="View Watched Movies"
-                >
-                  <div className="profile-metric-header">
-                    <span>Watched</span>
-                    <FaEye className="profile-metric-icon" style={{ color: "#3b82f6" }} />
-                  </div>
-                  <span className="profile-metric-number">{watchedMovies.length}</span>
-                </div>
-
-                <div
-                  className="profile-metric-card"
-                  onClick={() => setActiveTab("favorites")}
-                  title="View Favorites"
-                >
-                  <div className="profile-metric-header">
-                    <span>Favorites</span>
-                    <FaHeart className="profile-metric-icon" style={{ color: "#ec4899" }} />
-                  </div>
-                  <span className="profile-metric-number">{favoriteMovies.length}</span>
-                </div>
-
-                <div
-                  className="profile-metric-card"
                   onClick={() => setActiveTab("vouches")}
-                  title="View Written Vouches"
+                  title="Average score across all your Vouches"
                 >
                   <div className="profile-metric-header">
-                    <span>Vouches</span>
-                    <FaPen className="profile-metric-icon" style={{ color: "#10b981" }} />
+                    <span>Avg Vouch</span>
+                    <FaStar className="profile-metric-icon" style={{ color: "#f59e0b" }} />
                   </div>
-                  <span className="profile-metric-number">{userReviews.length}</span>
+                  <span className="profile-metric-number">{avgVouchScore}</span>
+                </div>
+
+                <div
+                  className="profile-metric-card"
+                  onClick={() => setActiveTab("watchlist")}
+                  title="Unique movies & TV shows across Watchlist, Watched & Favorites"
+                >
+                  <div className="profile-metric-header">
+                    <span>Movies Tracked</span>
+                    <FaFilm className="profile-metric-icon" style={{ color: "#3b82f6" }} />
+                  </div>
+                  <span className="profile-metric-number">{uniqueTrackedCount}</span>
+                </div>
+
+                <div
+                  className="profile-metric-card"
+                  onClick={() => navigate("/lists")}
+                  title="Open your Custom Lists"
+                >
+                  <div className="profile-metric-header">
+                    <span>Custom Lists</span>
+                    <FaLayerGroup className="profile-metric-icon" style={{ color: "#8b5cf6" }} />
+                  </div>
+                  <span className="profile-metric-number">{customListsCount}</span>
+                </div>
+
+                <div className="profile-metric-card" style={{ cursor: "default" }}>
+                  <div className="profile-metric-header">
+                    <span>Member Since</span>
+                    <FaCalendarAlt className="profile-metric-icon" style={{ color: "#10b981" }} />
+                  </div>
+                  <span className="profile-metric-number" style={{ fontSize: "20px" }}>
+                    {memberSince}
+                  </span>
                 </div>
               </div>
             </div>
@@ -453,7 +669,7 @@ useEffect(() => {
                 <button
                   type="button"
                   className="profile-signout-btn"
-                  onClick={handleLogout}
+                  onClick={() => setShowLogoutConfirm(true)}
                   aria-label="Sign Out"
                 >
                   <FaSignOutAlt />
@@ -520,7 +736,7 @@ useEffect(() => {
               >
                 <FaPen />
                 <span>My Vouches</span>
-                <span className="profile-tab-count">{userReviews.length}</span>
+                <span className="profile-tab-count">{allVouches.length}</span>
               </button>
             </div>
 
@@ -554,7 +770,7 @@ useEffect(() => {
                   </div>
                   <h3>Your watchlist is empty</h3>
                   <p>
-                    Browse movies and click "+ Watchlist" on any title to save it for your next movie night.
+                    Browse movies and click "+ Watchlist" on any movie or TV show to save it for later.
                   </p>
                   <Link to="/lists" className="btn-primary" style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
                     <span>Explore Movie Lists</span>
@@ -564,24 +780,26 @@ useEffect(() => {
               ) : (
                 <div className="profile-cards-grid">
                   {sortMoviesList(watchlist).map((movie) => (
-                    <div key={movie.id} className="profile-movie-card">
-                      <Link to={getTitleUrl(movie)}>
+                    <div key={`${movie.media_type || "movie"}-${movie.id}`} className="profile-movie-card">
+                      <Link to={movie.media_type === "game" ? `/game/${movie.movie_id || movie.id}` : getTitleUrl(movie)}>
                         <div className="profile-poster-holder">
                           <img
                             src={getProfilePoster(movie)}
                             alt={movie.title}
                             loading="lazy"
                           />
-                          <span className="profile-poster-badge">
-                            <FaStar style={{ color: "#f59e0b", fontSize: "10px" }} />
-                            {Number(movie.rating || movie.vote_average || 8.5).toFixed(1)}
-                          </span>
+                          {movie.rating && (
+                            <span className="profile-poster-badge">
+                              <FaStar style={{ color: "#f59e0b", fontSize: "10px" }} />
+                              {Number(movie.rating).toFixed(1)}
+                            </span>
+                          )}
 
                           <button
                             type="button"
                             className="profile-card-action-btn"
                             title="Remove from Watchlist"
-                            onClick={(e) => handleRemoveFromWatchlist(e, movie.id)}
+                            onClick={(e) => handleRemoveFromWatchlist(e, movie)}
                             aria-label={`Remove ${movie.title} from Watchlist`}
                           >
                             <FaTimes style={{ fontSize: "11px" }} />
@@ -590,12 +808,12 @@ useEffect(() => {
 
                         <div className="profile-card-details">
                           <span className="profile-card-genre">
-                            {Array.isArray(movie.genres) ? movie.genres[0] : "SAVED"}
+                            {movie.media_type === "game" ? "GAME" : Array.isArray(movie.genres) ? movie.genres[0] : "MOVIE / TV"}
                           </span>
                           <h3 className="profile-card-title">{movie.title}</h3>
                           <div className="profile-card-meta">
-                            <span>{movie.year || "2024"}</span>
-                            <span style={{ color: "#10b981" }}>Ready to Watch</span>
+                            <span>{movie.year || "—"}</span>
+                            <span style={{ color: "#10b981" }}>In Watchlist</span>
                           </div>
                         </div>
                       </Link>
@@ -626,8 +844,8 @@ useEffect(() => {
               ) : (
                 <div className="profile-cards-grid">
                   {sortMoviesList(watchedMovies).map((movie) => (
-                    <div key={movie.id} className="profile-movie-card">
-                      <Link to={getTitleUrl(movie)}>
+                    <div key={`${movie.media_type || "movie"}-${movie.id}`} className="profile-movie-card">
+                      <Link to={movie.media_type === "game" ? `/game/${movie.movie_id || movie.id}` : getTitleUrl(movie)}>
                         <div className="profile-poster-holder">
                           <img
                             src={getProfilePoster(movie)}
@@ -636,14 +854,14 @@ useEffect(() => {
                           />
                           <span className="profile-poster-badge" style={{ color: "#3b82f6" }}>
                             <FaCheckCircle style={{ fontSize: "10px" }} />
-                            Watched
+                            {movie.media_type === "game" ? "Played" : "Watched"}
                           </span>
 
                           <button
                             type="button"
                             className="profile-card-action-btn"
                             title="Remove from Watched"
-                            onClick={(e) => handleRemoveFromWatched(e, movie.id)}
+                            onClick={(e) => handleRemoveFromWatched(e, movie)}
                             aria-label={`Remove ${movie.title} from Watched`}
                           >
                             <FaTimes style={{ fontSize: "11px" }} />
@@ -651,14 +869,18 @@ useEffect(() => {
                         </div>
 
                         <div className="profile-card-details">
-                          <span className="profile-card-genre" style={{ color: "#3b82f6" }}>WATCHED LOG</span>
+                          <span className="profile-card-genre" style={{ color: "#3b82f6" }}>
+                            {movie.media_type === "game" ? "PLAYED GAME" : "WATCHED LOG"}
+                          </span>
                           <h3 className="profile-card-title">{movie.title}</h3>
                           <div className="profile-card-meta">
-                            <span>{movie.year || "2024"}</span>
-                            <span style={{ display: "inline-flex", alignItems: "center", gap: "3px" }}>
-                              <FaStar style={{ color: "#f59e0b", fontSize: "10px" }} />
-                              {Number(movie.rating || movie.vote_average || 8.5).toFixed(1)}
-                            </span>
+                            <span>{movie.year || "—"}</span>
+                            {movie.rating && (
+                              <span style={{ display: "inline-flex", alignItems: "center", gap: "3px" }}>
+                                <FaStar style={{ color: "#f59e0b", fontSize: "10px" }} />
+                                {Number(movie.rating).toFixed(1)}
+                              </span>
+                            )}
                           </div>
                         </div>
                       </Link>
@@ -689,8 +911,8 @@ useEffect(() => {
               ) : (
                 <div className="profile-cards-grid">
                   {sortMoviesList(favoriteMovies).map((movie) => (
-                    <div key={movie.id} className="profile-movie-card">
-                      <Link to={getTitleUrl(movie)}>
+                    <div key={`${movie.media_type || "movie"}-${movie.id}`} className="profile-movie-card">
+                      <Link to={movie.media_type === "game" ? `/game/${movie.movie_id || movie.id}` : getTitleUrl(movie)}>
                         <div className="profile-poster-holder">
                           <img
                             src={getProfilePoster(movie)}
@@ -699,29 +921,33 @@ useEffect(() => {
                           />
                           <span className="profile-poster-badge" style={{ color: "#ec4899" }}>
                             <FaHeart style={{ fontSize: "10px" }} />
-                            Favorite
+                            Favourite
                           </span>
 
                           <button
                             type="button"
                             className="profile-card-action-btn"
-                            title="Remove from Favorites"
-                            onClick={(e) => handleRemoveFromFavorites(e, movie.id)}
-                            aria-label={`Remove ${movie.title} from Favorites`}
+                            title="Remove from Favourites"
+                            onClick={(e) => handleRemoveFromFavorites(e, movie)}
+                            aria-label={`Remove ${movie.title} from Favourites`}
                           >
                             <FaTimes style={{ fontSize: "11px" }} />
                           </button>
                         </div>
 
                         <div className="profile-card-details">
-                          <span className="profile-card-genre" style={{ color: "#ec4899" }}>ALL-TIME FAVORITE</span>
+                          <span className="profile-card-genre" style={{ color: "#ec4899" }}>
+                            {movie.media_type === "game" ? "FAVOURITE GAME" : "ALL-TIME FAVOURITE"}
+                          </span>
                           <h3 className="profile-card-title">{movie.title}</h3>
                           <div className="profile-card-meta">
-                            <span>{movie.year || "2024"}</span>
-                            <span style={{ display: "inline-flex", alignItems: "center", gap: "3px" }}>
-                              <FaStar style={{ color: "#f59e0b", fontSize: "10px" }} />
-                              {Number(movie.rating || movie.vote_average || 9.0).toFixed(1)}
-                            </span>
+                            <span>{movie.year || "—"}</span>
+                            {movie.rating && (
+                              <span style={{ display: "inline-flex", alignItems: "center", gap: "3px" }}>
+                                <FaStar style={{ color: "#f59e0b", fontSize: "10px" }} />
+                                {Number(movie.rating).toFixed(1)}
+                              </span>
+                            )}
                           </div>
                         </div>
                       </Link>
@@ -732,53 +958,66 @@ useEffect(() => {
             </section>
           )}
 
-          {/* TAB 4: MY VOUCHES / REVIEWS */}
+          {/* TAB 4: MY VOUCHES / REVIEWS (MOVIES & GAMES) */}
           {activeTab === "vouches" && (
             <section className="profile-tab-panel">
-              {userReviews.length === 0 ? (
+              {allVouches.length === 0 ? (
                 <div className="profile-empty-panel">
                   <div className="profile-empty-icon" style={{ background: "rgba(16, 185, 129, 0.1)", color: "#10b981" }}>
                     <FaPen />
                   </div>
                   <h3>No reviews written yet</h3>
                   <p>
-                    Watched a title recently? Write a verified vouch on any movie page to contribute to the global consensus.
+                    Watched a movie or played a game recently? Write a vouch on any movie, TV show, or game page.
                   </p>
                   <Link to="/search" className="btn-primary" style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
-                    <span>Find a Movie to Review</span>
+                    <span>Find a Movie or Game to Review</span>
                     <FaArrowRight style={{ fontSize: "12px" }} />
                   </Link>
                 </div>
               ) : (
                 <div className="profile-reviews-list">
-                  {userReviews.map((rev) => (
-                    <article key={rev.id} className="profile-review-card">
+                  {allVouches.map((rev) => (
+                    <article key={`${rev.kind}-${rev.id}`} className="profile-review-card">
                       <div className="profile-review-header">
                         <div>
                           <Link
-                            to={getTitleUrl({
-                              id: rev.movieId,
-                              title: rev.movieTitle,
-                              movieSlug: rev.movieSlug,
-                              type: rev.mediaType,
-                            })}
+                            to={
+                              rev.kind === "game"
+                                ? `/game/${rev.gameId}`
+                                : getTitleUrl({
+                                    id: rev.movieId,
+                                    title: rev.movieTitle,
+                                    movieSlug: rev.movieSlug,
+                                    type: rev.mediaType,
+                                  })
+                            }
                             className="profile-review-film-link"
                           >
+                            {rev.kind === "game" ? (
+                              <FaGamepad style={{ fontSize: "12px", color: "#a78bfa" }} />
+                            ) : (
+                              <FaFilm style={{ fontSize: "11px", color: "#ff684d" }} />
+                            )}
                             <span>{rev.movieTitle}</span>
                             <FaArrowRight style={{ fontSize: "11px" }} />
                           </Link>
 
                           <div className="profile-review-stars">
-                            {Array.from({ length: 5 }).map((_, i) => (
-                              <FaStar
-                                key={i}
-                                style={{
-                                  color: i < rev.rating ? "#f59e0b" : "#4b5563",
-                                  fontSize: "12px",
-                                }}
-                              />
-                            ))}
-                            <span style={{ marginLeft: "8px", fontSize: "12px", color: "rgba(255, 255, 255, 0.5)" }}>
+                            <span
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: "4px",
+                                fontWeight: 700,
+                                color: "#f59e0b",
+                                fontSize: "13px",
+                              }}
+                            >
+                              <FaStar style={{ fontSize: "12px" }} />
+                              {rev.displayRating10}/10
+                            </span>
+                            <span style={{ marginLeft: "10px", fontSize: "12px", color: "#a1a1aa" }}>
                               {rev.date || "Verified Vouch"}
                             </span>
                           </div>
@@ -788,7 +1027,7 @@ useEffect(() => {
                           type="button"
                           className="profile-card-action-btn"
                           style={{ position: "static", width: "28px", height: "28px" }}
-                          onClick={() => handleDeleteReview(rev.id)}
+                          onClick={() => handleDeleteReview(rev)}
                           title="Delete Review"
                           aria-label="Delete Review"
                         >
@@ -796,8 +1035,14 @@ useEffect(() => {
                         </button>
                       </div>
 
-                      <h3 className="profile-review-heading">{rev.title}</h3>
-                      <p className="profile-review-body">{rev.text}</p>
+                      {rev.title && <h3 className="profile-review-heading">{rev.title}</h3>}
+                      {rev.text ? (
+                        <p className="profile-review-body">{rev.text}</p>
+                      ) : (
+                        <p className="profile-review-body" style={{ opacity: 0.6, fontStyle: "italic" }}>
+                          Rated {rev.displayRating10}/10 without written review.
+                        </p>
+                      )}
                     </article>
                   ))}
                 </div>
@@ -809,7 +1054,18 @@ useEffect(() => {
 
       {/* 4. EDIT PROFILE MODAL */}
       {isEditingProfile && (
-        <div className="profile-modal-overlay" onClick={() => setIsEditingProfile(false)}>
+        <div
+          className="profile-modal-overlay"
+          onMouseDown={(e) => {
+            pointerStartedOnOverlayRef.current = e.target === e.currentTarget;
+          }}
+          onClick={(e) => {
+            if (pointerStartedOnOverlayRef.current && e.target === e.currentTarget) {
+              setIsEditingProfile(false);
+            }
+            pointerStartedOnOverlayRef.current = false;
+          }}
+        >
           <div className="profile-modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="profile-modal-header">
               <h2>Customize Profile</h2>
@@ -824,6 +1080,37 @@ useEffect(() => {
             </div>
 
             <form onSubmit={handleSaveProfile}>
+              {profileSaveError && (
+                <div
+                  role="alert"
+                  style={{
+                    marginBottom: "14px",
+                    padding: "10px 12px",
+                    borderRadius: "8px",
+                    background: "rgba(239, 68, 68, 0.14)",
+                    border: "1px solid rgba(239, 68, 68, 0.35)",
+                    color: "#fca5a5",
+                    fontSize: "13px",
+                  }}
+                >
+                  {profileSaveError}
+                </div>
+              )}
+
+              <div className="profile-form-group">
+                <label htmlFor="edit-username">Username</label>
+                <input
+                  id="edit-username"
+                  type="text"
+                  className="profile-form-input"
+                  value={editUsername}
+                  onChange={(e) => setEditUsername(e.target.value)}
+                  placeholder="your_handle"
+                  maxLength={20}
+                  required
+                />
+              </div>
+
               <div className="profile-form-group">
                 <label htmlFor="edit-name">Display Name</label>
                 <input
@@ -839,27 +1126,14 @@ useEffect(() => {
               </div>
 
               <div className="profile-form-group">
-                <label htmlFor="edit-genre">Favorite Genre / Cinema Focus</label>
-                <input
-                  id="edit-genre"
-                  type="text"
-                  className="profile-form-input"
-                  value={editGenre}
-                  onChange={(e) => setEditGenre(e.target.value)}
-                  placeholder="e.g. Sci-Fi, Psychological Thrillers, Nolan Fan"
-                  maxLength={50}
-                />
-              </div>
-
-              <div className="profile-form-group">
-                <label htmlFor="edit-bio">Bio Tagline</label>
+                <label htmlFor="edit-bio">Bio</label>
                 <textarea
                   id="edit-bio"
                   className="profile-form-textarea"
                   rows={3}
                   value={editBio}
                   onChange={(e) => setEditBio(e.target.value)}
-                  placeholder="Share a sentence about your film taste..."
+                  placeholder="Share a sentence about your taste in movies and games..."
                   maxLength={160}
                 />
               </div>
@@ -876,9 +1150,10 @@ useEffect(() => {
                 <button
                   type="submit"
                   className="btn-primary"
+                  disabled={savingProfile}
                   style={{ flex: 1, justifyContent: "center" }}
                 >
-                  Save Changes
+                  {savingProfile ? "Saving..." : "Save Changes"}
                 </button>
               </div>
             </form>
@@ -886,12 +1161,34 @@ useEffect(() => {
         </div>
       )}
 
-      {/* Toast Notification */}
-      {toastMessage && (
-        <div className="profile-toast-pill" role="status">
-          {toastMessage}
-        </div>
-      )}
+      {/* 5. AVATAR CROP / UPLOAD MODAL */}
+      <AvatarCropModal
+        isOpen={isAvatarModalOpen}
+        currentAvatar={avatarUrl}
+        onSave={handleSaveAvatar}
+        onRemove={handleRemoveAvatar}
+        onClose={() => setIsAvatarModalOpen(false)}
+      />
+
+      <LogoutConfirmModal
+        isOpen={showLogoutConfirm}
+        onCancel={() => setShowLogoutConfirm(false)}
+        onConfirm={handleLogout}
+        loading={loggingOut}
+      />
+
+      <ConfirmModal
+        isOpen={Boolean(confirmAction)}
+        title={confirmAction?.title}
+        message={confirmAction?.message}
+        confirmLabel={confirmAction?.confirmLabel || "Confirm"}
+        loading={confirmBusy}
+        onCancel={() => setConfirmAction(null)}
+        onConfirm={() => confirmAction?.onConfirm?.()}
+      />
+
+      {/* Toast Notification with optional Undo */}
+      <UndoToast toast={toastMessage} onDismiss={() => setToastMessage(null)} />
     </div>
   );
 }

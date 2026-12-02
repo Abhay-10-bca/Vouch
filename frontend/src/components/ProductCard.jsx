@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import Navbar from "../components/Navbar";
+import AnimationLoader from "./AnimationLoader";
 import { getMovieDetails, getTMDBImageUrl } from "../api/tmdb";
 
 const reviews = [
@@ -85,10 +86,7 @@ function Product() {
         <Navbar />
 
         <main className="product-page">
-          <div className="search-state">
-            <h3>Loading movie...</h3>
-            <p>Getting the movie details.</p>
-          </div>
+          <AnimationLoader message="Getting movie details..." />
         </main>
       </div>
     );

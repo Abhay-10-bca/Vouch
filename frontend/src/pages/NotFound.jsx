@@ -16,11 +16,11 @@ function NotFound() {
             <em>cutting room.</em>
           </h1>
           <p className="not-found-text">
-            The scene or title you're looking for doesn't exist, was renamed, or has moved to another reel.
+            The movie, TV show, or game you're looking for doesn't exist, was renamed, or has moved.
           </p>
 
           <div className="not-found-search-wrap">
-            <SearchBar placeholder="Try searching for a title instead..." />
+            <SearchBar placeholder="Try searching for a movie, TV show, or game..." />
           </div>
 
           <div className="not-found-actions">

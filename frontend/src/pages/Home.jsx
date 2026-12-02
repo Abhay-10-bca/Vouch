@@ -1,10 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
-  FaPlay,
-  FaPause,
-  FaChevronLeft,
-  FaChevronRight,
   FaStar,
   FaFilm,
   FaTv,
@@ -16,10 +12,10 @@ import {
 import Navbar from "../components/Navbar";
 import SearchBar from "../components/SearchBar";
 import MovieShelf from "../components/MovieShelf";
-import { CURATED_SHELVES } from "../data/shelfData";
 import { useAuthModal } from "../context/AuthModalContext";
-import { getTitleUrl } from "../utils/slug";
+import { getMostSearchedMovies, getPopularGenresShelves } from "../api/tmdb";
 import { getPopularGames } from "../api/igdb";
+import { useVouchReviewSummary, computeCardRating } from "../utils/vouchRating";
 import "./Home.css";
 
 // =========================================================
@@ -123,65 +119,6 @@ const TIMED_HERO_SLIDES = [
   },
 ];
 
-// Curated Top TV Shows Shelf
-const CURATED_TV_SHOWS = [
-  {
-    id: 2316,
-    title: "The Office",
-    year: "2005",
-    rating: "9.0",
-    media_type: "tv",
-    backdrop: "https://m.media-amazon.com/images/M/MV5BMjA5NjM3NTk1M15BMl5BanBnXkFtZTgwMzg1MzU2NjE@._V1_QL75_UX380_CR0,4,380,562_.jpg",
-    poster: "https://m.media-amazon.com/images/M/MV5BMjA5NjM3NTk1M15BMl5BanBnXkFtZTgwMzg1MzU2NjE@._V1_QL75_UX380_CR0,4,380,562_.jpg",
-    genres: ["Comedy"],
-    badge: "EPISODIC DIRECTOR",
-  },
-  {
-    id: 87428,
-    title: "Why Women Kill",
-    year: "2019",
-    rating: "8.3",
-    media_type: "tv",
-    backdrop: "https://m.media-amazon.com/images/M/MV5BYzZjZDc3NTctMzZlNS00NjY4LTllMTMtMmZmNDc1ZjE0NjMyXkEyXkFqcGc@._V1_QL75_UX380_CR0,1,380,562_.jpg",
-    poster: "https://m.media-amazon.com/images/M/MV5BYzZjZDc3NTctMzZlNS00NjY4LTllMTMtMmZmNDc1ZjE0NjMyXkEyXkFqcGc@._V1_QL75_UX380_CR0,1,380,562_.jpg",
-    genres: ["Comedy", "Drama"],
-    badge: "DIRECTOR MARC WEBB",
-  },
-  {
-    id: 57243,
-    title: "Doctor Who",
-    year: "2007",
-    rating: "8.6",
-    media_type: "tv",
-    backdrop: "https://m.media-amazon.com/images/M/MV5BZjE4OTRkMTktNTdmNS00MTFhLTljZTItOWI3Y2UyZTYyMWRiXkEyXkFqcGc@._V1_QL75_UX380_CR0,4,380,562_.jpg",
-    poster: "https://m.media-amazon.com/images/M/MV5BZjE4OTRkMTktNTdmNS00MTFhLTljZTItOWI3Y2UyZTYyMWRiXkEyXkFqcGc@._V1_QL75_UX380_CR0,4,380,562_.jpg",
-    genres: ["Sci-Fi", "Adventure"],
-    badge: "GUEST STAR",
-  },
-  {
-    id: 63161,
-    title: "Crazy Ex-Girlfriend",
-    year: "2015",
-    rating: "7.8",
-    media_type: "tv",
-    backdrop: "https://m.media-amazon.com/images/M/MV5BMjVjM2Y3YzctYzQwMi00OTY2LWEyMjMtODdkZmZiMWQxM2M4XkEyXkFqcGc@._V1_QL75_UX380_CR0,4,380,562_.jpg",
-    poster: "https://m.media-amazon.com/images/M/MV5BMjVjM2Y3YzctYzQwMi00OTY2LWEyMjMtODdkZmZiMWQxM2M4XkEyXkFqcGc@._V1_QL75_UX380_CR0,4,380,562_.jpg",
-    genres: ["Comedy", "Musical"],
-    badge: "DIRECTOR MARC WEBB",
-  },
-  {
-    id: 226637,
-    title: "High Potential",
-    year: "2024",
-    rating: "7.9",
-    media_type: "tv",
-    backdrop: "/api/image/w780/yVP12H81dwaay5B7GVqgO893q2c.jpg",
-    poster: "/api/image/w500/xCtaUDBUP1iKqtoqpHfeH1T2pWF.jpg",
-    genres: ["Crime", "Drama"],
-    badge: "DIRECTOR MARC WEBB",
-  },
-];
-
 // Fallback Video Games (IGDB)
 const FALLBACK_HOMEPAGE_GAMES = [
   {
@@ -264,49 +201,95 @@ export default function Home() {
 
   // Slider State
   const [activeSlide, setActiveSlide] = useState(0);
-  const [progress, setProgress] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
 
-  // Dynamic games from IGDB API
-  const [games, setGames] = useState(FALLBACK_HOMEPAGE_GAMES);
+  // Dynamic games from IGDB API (avoid flashing fallback then swapping)
+  const [games, setGames] = useState(() => {
+    try {
+      const cached = sessionStorage.getItem("vouch_home_games");
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {}
+    return [];
+  });
+  const [loadingGames, setLoadingGames] = useState(() => games.length === 0);
+
+  // Dynamic Most Searched (from actual backend search history) & Popular Genres (live TMDB)
+  const [mostSearched, setMostSearched] = useState([]);
+  const [loadingMostSearched, setLoadingMostSearched] = useState(true);
+  const [genreShelves, setGenreShelves] = useState([]);
+  const [loadingGenres, setLoadingGenres] = useState(true);
+  const vouchSummary = useVouchReviewSummary();
 
   const slideDuration = 5500; // 5.5 seconds per card
   const currentSlide = TIMED_HERO_SLIDES[activeSlide];
 
-  // Auto-play timer with smooth progress bar
+  // Auto-play timer
   useEffect(() => {
     if (isPaused) return;
 
-    const intervalMs = 50;
-    const increment = (intervalMs / slideDuration) * 100;
-
     const timer = setInterval(() => {
-      setProgress((prev) => {
-        if (prev >= 100) {
-          setActiveSlide((cur) => (cur + 1) % TIMED_HERO_SLIDES.length);
-          return 0;
-        }
-        return prev + increment;
-      });
-    }, intervalMs);
+      setActiveSlide((cur) => (cur + 1) % TIMED_HERO_SLIDES.length);
+    }, slideDuration);
 
     return () => clearInterval(timer);
   }, [isPaused, activeSlide]);
 
-  // Fetch live games on mount
+  // Fetch live games, most searched movies, and popular genre shelves on mount
   useEffect(() => {
     let isMounted = true;
+
     async function loadGames() {
       try {
         const live = await getPopularGames();
-        if (isMounted && Array.isArray(live) && live.length > 0) {
-          setGames(live.slice(0, 8));
+        if (isMounted) {
+          if (Array.isArray(live) && live.length > 0) {
+            const top = live.slice(0, 8);
+            setGames(top);
+            try {
+              sessionStorage.setItem("vouch_home_games", JSON.stringify(top));
+            } catch {}
+          } else if (games.length === 0) {
+            setGames(FALLBACK_HOMEPAGE_GAMES);
+          }
         }
       } catch (e) {
-        // Fallback already in place
+        if (isMounted && games.length === 0) {
+          setGames(FALLBACK_HOMEPAGE_GAMES);
+        }
+      } finally {
+        if (isMounted) setLoadingGames(false);
       }
     }
+
+    async function loadMostSearched() {
+      try {
+        const data = await getMostSearchedMovies();
+        if (isMounted) {
+          setMostSearched(data.results || []);
+        }
+      } finally {
+        if (isMounted) setLoadingMostSearched(false);
+      }
+    }
+
+    async function loadPopularGenres() {
+      try {
+        const shelves = await getPopularGenresShelves(["action", "sci-fi", "drama", "comedy"]);
+        if (isMounted) {
+          setGenreShelves(shelves);
+        }
+      } finally {
+        if (isMounted) setLoadingGenres(false);
+      }
+    }
+
     loadGames();
+    loadMostSearched();
+    loadPopularGenres();
+
     return () => {
       isMounted = false;
     };
@@ -314,17 +297,6 @@ export default function Home() {
 
   const handleSelectSlide = (index) => {
     setActiveSlide(index);
-    setProgress(0);
-  };
-
-  const handleNextSlide = () => {
-    setActiveSlide((prev) => (prev + 1) % TIMED_HERO_SLIDES.length);
-    setProgress(0);
-  };
-
-  const handlePrevSlide = () => {
-    setActiveSlide((prev) => (prev - 1 + TIMED_HERO_SLIDES.length) % TIMED_HERO_SLIDES.length);
-    setProgress(0);
   };
 
   const scrollToSection = (id) => {
@@ -366,21 +338,31 @@ export default function Home() {
               <div className="active-card-overlay" />
 
               <div className="active-card-content">
-                {/* BADGES ROW */}
-                <div className="slide-badges-row">
-                  <span className={`slide-type-pill ${currentSlide.type}`}>
-                    {currentSlide.type === "game" && <FaGamepad style={{ fontSize: "12px" }} />}
-                    {currentSlide.type === "movie" && <FaFilm style={{ fontSize: "11px" }} />}
-                    {currentSlide.type === "tv" && <FaTv style={{ fontSize: "11px" }} />}
-                    {currentSlide.badge}
-                  </span>
-
-                  <span className="slide-rating-pill">
-                    <FaStar style={{ fontSize: "11px" }} />
-                    {currentSlide.rating}
-                    <span className="verified">· {currentSlide.verifiedSource}</span>
-                  </span>
-                </div>
+                {/* RATING BADGE ROW */}
+                {(() => {
+                  const {
+                    rating: slideRating,
+                    isVouchRated: slideIsVouchRated,
+                    vouchCount: slideVouchCount,
+                  } = computeCardRating(
+                    { ...currentSlide, id: currentSlide.numericId || currentSlide.id },
+                    vouchSummary,
+                    currentSlide.rating
+                  );
+                  return (
+                    <div className="slide-badges-row">
+                      <span className={`slide-rating-pill ${slideIsVouchRated ? "vouch-rated" : ""}`}>
+                        <FaStar style={{ fontSize: "11px" }} />
+                        {slideRating || currentSlide.rating}
+                        <span className="verified">
+                          · {slideIsVouchRated
+                            ? `Vouch Consensus (${slideVouchCount})`
+                            : currentSlide.verifiedSource}
+                        </span>
+                      </span>
+                    </div>
+                  );
+                })()}
 
                 {/* TITLE & METADATA */}
                 <h1 className="slide-title">{currentSlide.title}</h1>
@@ -400,57 +382,6 @@ export default function Home() {
                     <span>{currentSlide.secondaryText}</span>
                   </Link>
                 </div>
-
-                {/* BOTTOM TIMED PROGRESS BAR */}
-                <div className="slider-bottom-bar">
-                  <div className="slider-step-indicator">
-                    0{activeSlide + 1} <span className="total">/ 0{TIMED_HERO_SLIDES.length}</span>
-                  </div>
-
-                  <div className="slider-progress-track">
-                    <div
-                      className="slider-progress-fill"
-                      style={{
-                        width: `${progress}%`,
-                        background:
-                          currentSlide.type === "game"
-                            ? "linear-gradient(90deg, #8b5cf6, #c084fc)"
-                            : currentSlide.type === "tv"
-                            ? "linear-gradient(90deg, #10b981, #34d399)"
-                            : "linear-gradient(90deg, #3b82f6, #60a5fa)",
-                      }}
-                    />
-                  </div>
-
-                  <div className="slider-nav-controls">
-                    <button
-                      type="button"
-                      className="slider-ctrl-btn"
-                      onClick={handlePrevSlide}
-                      aria-label="Previous card"
-                    >
-                      <FaChevronLeft />
-                    </button>
-
-                    <button
-                      type="button"
-                      className="slider-ctrl-btn"
-                      onClick={() => setIsPaused(!isPaused)}
-                      aria-label={isPaused ? "Play slider" : "Pause slider"}
-                    >
-                      {isPaused ? <FaPlay style={{ fontSize: "9px" }} /> : <FaPause style={{ fontSize: "9px" }} />}
-                    </button>
-
-                    <button
-                      type="button"
-                      className="slider-ctrl-btn"
-                      onClick={handleNextSlide}
-                      aria-label="Next card"
-                    >
-                      <FaChevronRight />
-                    </button>
-                  </div>
-                </div>
               </div>
             </div>
 
@@ -458,6 +389,11 @@ export default function Home() {
             <aside className="peek-cards-deck" aria-label="Upcoming Cards">
               {TIMED_HERO_SLIDES.map((slide, idx) => {
                 if (idx === activeSlide) return null; // Don't duplicate active card
+                const { rating: peekRating, isVouchRated: peekIsVouchRated } = computeCardRating(
+                  { ...slide, id: slide.numericId || slide.id },
+                  vouchSummary,
+                  slide.rating
+                );
                 return (
                   <div
                     key={slide.id}
@@ -477,12 +413,11 @@ export default function Home() {
                     <div className="peek-card-info">
                       <div className="peek-card-top-row">
                         <span className="peek-card-step">0{idx + 1}</span>
-                        <span className="peek-card-tag">{slide.type}</span>
                       </div>
                       <h4 className="peek-card-title">{slide.title}</h4>
                       <div className="peek-card-meta">
-                        <span className="peek-card-rating">
-                          <FaStar style={{ fontSize: "10px" }} /> {slide.rating}
+                        <span className={`peek-card-rating ${peekIsVouchRated ? "vouch-rated" : ""}`}>
+                          <FaStar style={{ fontSize: "10px" }} /> {peekRating || slide.rating}
                         </span>
                       </div>
                     </div>
@@ -504,22 +439,22 @@ export default function Home() {
             />
           </div>
 
-          {/* QUICK ANCHOR JUMPS (MOVIES, TV SHOWS, GAMES) */}
+          {/* QUICK ANCHOR JUMPS (MOST SEARCHED, POPULAR GENRES, GAMES) */}
           <div className="home-category-quicklinks">
             <button
               type="button"
               className="cat-jump-btn movies"
-              onClick={() => scrollToSection("movies-section")}
+              onClick={() => scrollToSection("most-searched-section")}
             >
-              <FaFilm /> <span>Blockbuster Movies</span>
+              <FaFire /> <span>Most Searched</span>
             </button>
 
             <button
               type="button"
               className="cat-jump-btn tv"
-              onClick={() => scrollToSection("tv-shows-section")}
+              onClick={() => scrollToSection("popular-genres-section")}
             >
-              <FaTv /> <span>Binge-Worthy TV Shows</span>
+              <FaFilm /> <span>Popular Genres</span>
             </button>
 
             <button
@@ -529,73 +464,89 @@ export default function Home() {
             >
               <FaGamepad /> <span>Video Games (IGDB)</span>
             </button>
-
-            <button
-              type="button"
-              className="cat-jump-btn"
-              onClick={() => scrollToSection("creators-section")}
-            >
-              <FaFire /> <span>Creator Shelves</span>
-            </button>
           </div>
         </section>
 
         {/* =========================================================
-            SECTION 1: BLOCKBUSTER MOVIES & CINEMA MASTERPIECES
+            SECTION 1: MOST SEARCHED (ACTUAL USER SEARCHES)
             ========================================================= */}
-        <section id="movies-section" className="home-section-block">
+        <section id="most-searched-section" className="home-section-block">
           <div className="section-hero-header">
             <div className="section-header-left">
               <span className="section-badge movie">
-                <FaFilm /> CINEMA & FILMS
+                <FaFire /> LIVE SEARCH TRENDS
               </span>
-              <h2 className="section-title">Trending Movies & Consensus Masterpieces</h2>
+              <h2 className="section-title">Most Searched</h2>
               <p className="section-subtitle">
-                Explore the highest-rated theatrical and streaming films with aggregated scores from IMDb, Rotten Tomatoes, and Metacritic.
+                Movies &amp; TV shows ranked by actual searches from Vouch users.
               </p>
             </div>
             <Link to="/search?type=movies" className="section-view-all-link">
-              <span>Explore All Movies</span>
+              <span>Search Movies</span>
               <FaArrowRight style={{ fontSize: "11px" }} />
             </Link>
           </div>
 
-          <MovieShelf
-            shelfId="shelf-home-movies"
-            title="Consensus Masterpieces"
-            exploreLink="/search?type=movies"
-            exploreText="Explore All ›"
-            movies={CURATED_SHELVES["Trending Masterpieces"]}
-          />
+          {loadingMostSearched ? (
+            <p className="section-subtitle">Loading most searched movies...</p>
+          ) : mostSearched.length > 0 ? (
+            <MovieShelf
+              shelfId="shelf-most-searched"
+              title="Top Searched Movies"
+              exploreLink="/search?type=movies"
+              exploreText="Search More ›"
+              movies={mostSearched}
+            />
+          ) : (
+            <div className="empty-most-searched-box" style={{
+              padding: "28px 24px",
+              borderRadius: "14px",
+              border: "1px dashed rgba(161, 161, 170, 0.3)",
+              textAlign: "center",
+            }}>
+              <p className="section-subtitle" style={{ margin: 0 }}>
+                No searches recorded yet. Search for any movie above to start populating Most Searched.
+              </p>
+            </div>
+          )}
         </section>
 
         {/* =========================================================
-            SECTION 2: BINGE-WORTHY TV SHOWS
+            SECTION 2: POPULAR GENRES (LIVE FROM TMDB DISCOVER)
             ========================================================= */}
-        <section id="tv-shows-section" className="home-section-block">
+        <section id="popular-genres-section" className="home-section-block">
           <div className="section-hero-header">
             <div className="section-header-left">
               <span className="section-badge tv">
-                <FaTv /> TELEVISION & SERIES
+                <FaFilm /> POPULAR GENRES
               </span>
-              <h2 className="section-title">Critically Acclaimed TV Shows</h2>
+              <h2 className="section-title">Popular Genres</h2>
               <p className="section-subtitle">
-                From landmark comedy to gripping drama, discover the most binge-worthy series voted on by real audiences.
+                Live popular movies across top genres, fetched dynamically from TMDB.
               </p>
             </div>
-            <Link to="/search?type=movies" className="section-view-all-link">
-              <span>Browse All Shows</span>
+            <Link to="/categories" className="section-view-all-link">
+              <span>All Categories</span>
               <FaArrowRight style={{ fontSize: "11px" }} />
             </Link>
           </div>
 
-          <MovieShelf
-            shelfId="shelf-home-tv"
-            title="Top Episodic Releases"
-            exploreLink="/search?type=movies"
-            exploreText="Explore All ›"
-            movies={CURATED_TV_SHOWS}
-          />
+          {loadingGenres ? (
+            <p className="section-subtitle">Loading popular genres...</p>
+          ) : (
+            <div className="home-shelves-wrap" style={{ margin: 0, gap: "26px" }}>
+              {genreShelves.map((shelf) => (
+                <MovieShelf
+                  key={shelf.slug}
+                  shelfId={`shelf-genre-${shelf.slug}`}
+                  title={shelf.genre}
+                  exploreLink={`/category/movies/${shelf.slug}`}
+                  exploreText="Explore All ›"
+                  movies={shelf.movies}
+                />
+              ))}
+            </div>
+          )}
         </section>
 
         {/* =========================================================
@@ -604,9 +555,6 @@ export default function Home() {
         <section id="games-section" className="home-section-block">
           <div className="section-hero-header">
             <div className="section-header-left">
-              <span className="section-badge game">
-                <FaGamepad /> IGDB GAMING DATABASE
-              </span>
               <h2 className="section-title">Top-Rated Video Games</h2>
               <p className="section-subtitle">
                 Real gamer vouches, verified developer credits, and authentic scores powered directly by the IGDB API.
@@ -619,7 +567,24 @@ export default function Home() {
           </div>
 
           <div className="home-games-grid">
-            {games.map((game) => (
+            {loadingGames && games.length === 0
+              ? Array.from({ length: 8 }).map((_, idx) => (
+                  <div key={idx} className="home-game-card" style={{ pointerEvents: "none" }}>
+                    <div
+                      className="game-card-media"
+                      style={{
+                        background: "linear-gradient(90deg, rgba(255,255,255,0.04) 0%, rgba(255,255,255,0.08) 50%, rgba(255,255,255,0.04) 100%)",
+                      }}
+                    />
+                    <div className="game-card-body">
+                      <div style={{ height: 14, width: "75%", borderRadius: 4, background: "rgba(161,161,170,0.18)", marginBottom: 8 }} />
+                      <div style={{ height: 11, width: "45%", borderRadius: 4, background: "rgba(161,161,170,0.12)" }} />
+                    </div>
+                  </div>
+                ))
+              : games.map((game) => {
+              const { rating: displayRating, isVouchRated, vouchCount } = computeCardRating(game, vouchSummary);
+              return (
               <Link to={`/game/${game.id}`} key={game.id} className="home-game-card">
                 <div className="game-card-media">
                   <img
@@ -636,10 +601,17 @@ export default function Home() {
                       `)}`;
                     }}
                   />
-                  {game.rating && (
-                    <div className="game-card-rating-badge">
+                  {displayRating && (
+                    <div
+                      className={`game-card-rating-badge ${isVouchRated ? "vouch-rated" : ""}`}
+                      title={
+                        isVouchRated
+                          ? `Boosted by ${vouchCount} Vouch ${vouchCount === 1 ? "review" : "reviews"}`
+                          : "External IGDB rating"
+                      }
+                    >
                       <FaStar style={{ fontSize: "10px" }} />
-                      <span>{game.rating}</span>
+                      <span>{displayRating}</span>
                     </div>
                   )}
                 </div>
@@ -662,53 +634,13 @@ export default function Home() {
                   )}
                 </div>
               </Link>
-            ))}
+              );
+            })}
           </div>
         </section>
 
         {/* =========================================================
-            SECTION 4: CREATOR SPOTLIGHT & AUTEUR SHELVES
-            ========================================================= */}
-        <div id="creators-section" className="home-creator-shelves">
-          <div className="section-hero-header">
-            <div className="section-header-left">
-              <span className="section-badge creator">
-                <FaFire /> CREATOR SPOTLIGHTS
-              </span>
-              <h2 className="section-title">Auteurs, Directors & Lead Casts</h2>
-              <p className="section-subtitle">
-                Explore curated filmographies and director visions from Marc Webb, Andrew Garfield, Christopher Nolan, and more.
-              </p>
-            </div>
-          </div>
-
-          <MovieShelf
-            shelfId="shelf-marc-webb"
-            title="More from Marc Webb"
-            exploreLink="/search?q=Marc+Webb"
-            exploreText="Explore All ›"
-            movies={CURATED_SHELVES["Marc Webb"]}
-          />
-
-          <MovieShelf
-            shelfId="shelf-andrew-garfield"
-            title="Starring Andrew Garfield"
-            exploreLink="/search?q=Andrew+Garfield"
-            exploreText="Explore All ›"
-            movies={CURATED_SHELVES["Andrew Garfield"]}
-          />
-
-          <MovieShelf
-            shelfId="shelf-christopher-nolan"
-            title="Auteur Spotlight: Christopher Nolan"
-            exploreLink="/search?q=Christopher+Nolan"
-            exploreText="Explore All ›"
-            movies={CURATED_SHELVES["Christopher Nolan"]}
-          />
-        </div>
-
-        {/* =========================================================
-            SECTION 5: VERIFIED SOURCES & REVIEWS
+            SECTION 4: VERIFIED SOURCES & REVIEWS
             ========================================================= */}
         <section className="home-sources-banner">
           <div className="sources-label">Reviews Aggregated Across Industry Standards</div>

@@ -106,10 +106,10 @@ router.put("/", requireSupabaseUser, async (req, res) => {
       });
     }
 
-    if (updates.avatar_url?.length > 500) {
+    if (updates.avatar_url?.length > 300000) {
       return res.status(400).json({
         success: false,
-        error: "Avatar URL is too long",
+        error: "Avatar image is too large",
       });
     }
 

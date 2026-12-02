@@ -1,7 +1,6 @@
 import { Link } from "react-router-dom";
 import { FaArrowRight } from "react-icons/fa";
 import Navbar from "../components/Navbar";
-import SearchBar from "../components/SearchBar";
 
 const categories = [
   {
@@ -19,36 +18,14 @@ const categories = [
     ],
   },
   {
-    title: "Products",
-    description: "Reviews for things you're thinking about buying.",
-    items: [
-      ["Technology", "/category/products/technology"],
-      ["Fashion", "/category/products/fashion"],
-      ["Beauty", "/category/products/beauty"],
-      ["Home", "/category/products/home"],
-      ["Fitness", "/category/products/fitness"],
-    ],
-  },
-  {
     title: "Games",
     description: "See what gamers have to say.",
     items: [
-      ["PC", "/category/games/pc"],
-      ["PlayStation", "/category/games/playstation"],
-      ["Xbox", "/category/games/xbox"],
-      ["Nintendo", "/category/games/nintendo"],
-      ["Mobile", "/category/games/mobile"],
-    ],
-  },
-  {
-    title: "Books",
-    description: "Discover your next read through real opinions.",
-    items: [
-      ["Fiction", "/category/books/fiction"],
-      ["Non-fiction", "/category/books/non-fiction"],
-      ["Mystery", "/category/books/mystery"],
-      ["Fantasy", "/category/books/fantasy"],
-      ["Sci-Fi", "/category/books/sci-fi"],
+      ["PC", "/games?platform=PC"],
+      ["PlayStation", "/games?platform=PlayStation"],
+      ["Xbox", "/games?platform=Xbox"],
+      ["Nintendo", "/games?platform=Nintendo%20Switch"],
+      ["Mobile", "/games?platform=Mobile"],
     ],
   },
 ];
@@ -67,11 +44,8 @@ function Categories() {
           </h1>
 
           <p className="categories-description">
-            Explore reviews across movies, products, games,
-            books, and everything else worth having an opinion about.
+            Explore reviews across movies and games — everything worth having an opinion about.
           </p>
-
-          <SearchBar />
         </section>
 
         <section className="categories-list">

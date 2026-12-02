@@ -3,31 +3,18 @@ import { createContext, useContext, useState, useEffect, useCallback } from "rea
 const ThemeContext = createContext(null);
 
 export function ThemeProvider({ children }) {
-  const [theme, setTheme] = useState(() => {
-    // 1. Check saved localStorage
-    const saved = localStorage.getItem("vouch-theme");
-    if (saved === "light" || saved === "dark") {
-      return saved;
-    }
-    // 2. Check system prefers-color-scheme
-    if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
-      return "dark";
-    }
-    return "light";
-  });
+  const theme = "dark";
 
   useEffect(() => {
-    // Apply attribute to <html> for global CSS variable scoping
-    document.documentElement.setAttribute("data-theme", theme);
-    document.documentElement.style.colorScheme = theme;
-    localStorage.setItem("vouch-theme", theme);
-  }, [theme]);
-
-  const toggleTheme = useCallback(() => {
-    setTheme((prev) => (prev === "dark" ? "light" : "dark"));
+    document.documentElement.setAttribute("data-theme", "dark");
+    document.documentElement.style.colorScheme = "dark";
+    document.documentElement.style.backgroundColor = "#0d0d10";
+    localStorage.setItem("vouch-theme", "dark");
   }, []);
 
-  const isDark = theme === "dark";
+  const setTheme = useCallback(() => {}, []);
+  const toggleTheme = useCallback(() => {}, []);
+  const isDark = true;
 
   return (
     <ThemeContext.Provider value={{ theme, setTheme, toggleTheme, isDark }}>

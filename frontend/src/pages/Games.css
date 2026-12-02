@@ -1,20 +1,31 @@
 .games-page {
   min-height: 100vh;
   background-color: #0d0d10;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.025) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
+  background-size: 28px 28px;
   color: #f4f4f5;
 }
 
 .games-main {
   max-width: 1400px;
   margin: 0 auto;
-  padding: 24px 20px 80px;
+  padding: 94px 20px 80px;
 }
 
 /* HERO */
 .games-hero {
-  padding: 48px 0 32px;
+  position: relative;
+  padding: 28px 24px 34px;
   text-align: center;
-  background: radial-gradient(circle at 50% 0%, rgba(139, 92, 246, 0.12) 0%, transparent 70%);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 16px;
+  background:
+    radial-gradient(circle at 50% 0%, rgba(139, 92, 246, 0.14) 0%, transparent 65%),
+    radial-gradient(circle at 85% 90%, rgba(163, 230, 53, 0.06) 0%, transparent 55%),
+    rgba(16, 16, 21, 0.78);
+  margin-bottom: 20px;
 }
 
 .games-hero-content {
@@ -80,11 +91,11 @@
   color: #ffffff;
   font-size: 15px;
   outline: none;
-  transition: all 0.2s ease;
+  transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
   box-sizing: border-box;
 }
 
-.games-search-input:focus {
+.games-search-input:focus-visible {
   border-color: #8b5cf6;
   background: rgba(255, 255, 255, 0.08);
   box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.25);
@@ -136,7 +147,7 @@
   font-weight: 600;
   border-radius: 8px;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .games-tab:hover {
@@ -146,7 +157,7 @@
 .games-tab.active {
   background: #8b5cf6;
   color: #ffffff;
-  box-shadow: 0 2px 10px rgba(139, 92, 246, 0.35);
+  box-shadow: 0 0 0 1px rgba(163, 230, 53, 0.35), 0 4px 14px rgba(139, 92, 246, 0.38);
 }
 
 /* FILTERS */
@@ -154,9 +165,10 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  background: rgba(255, 255, 255, 0.02);
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  border-radius: 14px;
+  background: rgba(16, 16, 21, 0.75);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-left: 2px solid #a3e635;
+  border-radius: 12px;
   padding: 16px 20px;
   margin-bottom: 32px;
 }
@@ -266,12 +278,19 @@
   gap: 4px;
   background: rgba(13, 13, 16, 0.85);
   backdrop-filter: blur(8px);
-  color: #facc15;
+  color: #a1a1aa;
   font-size: 11px;
   font-weight: 700;
   padding: 4px 8px;
   border-radius: 6px;
-  border: 1px solid rgba(250, 204, 21, 0.3);
+  border: 1px solid rgba(161, 161, 170, 0.25);
+}
+
+.game-card-rating.vouch-rated {
+  color: #ff684d;
+  border-color: rgba(255, 84, 54, 0.5);
+  background: rgba(24, 12, 12, 0.9);
+  box-shadow: 0 2px 10px rgba(255, 84, 54, 0.2);
 }
 
 .game-card-year {
@@ -332,15 +351,14 @@
 
 /* SKELETON */
 .skeleton-card {
+  position: relative;
   pointer-events: none;
 }
 
 .skeleton-media {
-  position: absolute;
-  top: 0;
-  left: 0;
+  position: relative;
   width: 100%;
-  height: 100%;
+  aspect-ratio: 3 / 4;
   background: linear-gradient(90deg, #181a24 0%, #222634 50%, #181a24 100%);
   background-size: 200% 100%;
   animation: shimmer 1.5s infinite;
@@ -409,5 +427,157 @@
   .games-hero {
     padding: 32px 0 20px;
   }
+}
+
+/* =========================================================
+   LIGHT MODE OVERRIDES FOR GAMES PAGE
+   ========================================================= */
+
+[data-theme="light"] .games-page {
+  background-color: #f5f4ef;
+  color: #18181b;
+}
+
+[data-theme="light"] .games-hero {
+  background: radial-gradient(circle at 50% 0%, rgba(139, 92, 246, 0.08) 0%, transparent 70%);
+}
+
+[data-theme="light"] .games-hero-title {
+  background: linear-gradient(180deg, #111827 30%, #4b5563 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+[data-theme="light"] .games-hero-subtitle {
+  color: #52525b;
+}
+
+[data-theme="light"] .games-search-input {
+  background: #ffffff;
+  border-color: rgba(0, 0, 0, 0.12);
+  color: #18181b;
+}
+
+[data-theme="light"] .games-search-input::placeholder {
+  color: #71717a;
+}
+
+[data-theme="light"] .games-search-input:focus {
+  background: #ffffff;
+  border-color: #8b5cf6;
+}
+
+[data-theme="light"] .games-clear-btn:hover {
+  color: #18181b;
+}
+
+[data-theme="light"] .games-tabs {
+  background: rgba(0, 0, 0, 0.04);
+  border-color: rgba(0, 0, 0, 0.08);
+}
+
+[data-theme="light"] .games-tab {
+  color: #52525b;
+}
+
+[data-theme="light"] .games-tab:hover {
+  color: #18181b;
+}
+
+[data-theme="light"] .games-tab.active {
+  color: #ffffff;
+}
+
+[data-theme="light"] .games-filter-strip {
+  background: #ffffff;
+  border-color: rgba(0, 0, 0, 0.08);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.04);
+}
+
+[data-theme="light"] .filter-label {
+  color: #52525b;
+}
+
+[data-theme="light"] .filter-chips .chip {
+  background: rgba(0, 0, 0, 0.04);
+  border-color: rgba(0, 0, 0, 0.09);
+  color: #3f3f46;
+}
+
+[data-theme="light"] .filter-chips .chip:hover {
+  background: rgba(0, 0, 0, 0.08);
+  color: #18181b;
+  border-color: rgba(0, 0, 0, 0.16);
+}
+
+[data-theme="light"] .filter-chips .chip.active {
+  background: rgba(139, 92, 246, 0.14);
+  border-color: #8b5cf6;
+  color: #6d28d9;
+}
+
+[data-theme="light"] .game-card {
+  background: #ffffff;
+  border-color: rgba(0, 0, 0, 0.08);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
+  color: #18181b;
+}
+
+[data-theme="light"] .game-card:hover {
+  border-color: rgba(139, 92, 246, 0.5);
+  box-shadow: 0 12px 28px rgba(139, 92, 246, 0.14);
+}
+
+[data-theme="light"] .game-card-media {
+  background: #e4e4e7;
+}
+
+[data-theme="light"] .game-card-rating {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: rgba(82, 82, 91, 0.25);
+  color: #52525b;
+}
+
+[data-theme="light"] .game-card-rating.vouch-rated {
+  border-color: rgba(255, 84, 54, 0.45);
+  color: #ea3815;
+  background: rgba(255, 245, 243, 0.96);
+}
+
+[data-theme="light"] .game-card-year {
+  background: rgba(255, 255, 255, 0.92);
+  color: #52525b;
+  border-color: rgba(0, 0, 0, 0.1);
+}
+
+[data-theme="light"] .game-card-title {
+  color: #18181b;
+}
+
+[data-theme="light"] .game-card-platforms {
+  color: #71717a;
+}
+
+[data-theme="light"] .genre-tag {
+  background: rgba(0, 0, 0, 0.05);
+  border-color: rgba(0, 0, 0, 0.08);
+  color: #52525b;
+}
+
+[data-theme="light"] .empty-title {
+  color: #18181b;
+}
+
+[data-theme="light"] .empty-desc {
+  color: #52525b;
+}
+
+[data-theme="light"] .skeleton-media {
+  background: linear-gradient(90deg, #e4e4e7 0%, #f4f4f5 50%, #e4e4e7 100%);
+  background-size: 200% 100%;
+}
+
+[data-theme="light"] .skeleton-line {
+  background: #e4e4e7;
 }
 

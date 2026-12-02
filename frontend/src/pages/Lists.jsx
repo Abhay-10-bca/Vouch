@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { Link } from "react-router-dom";
 import {
   FaStar,
@@ -15,9 +15,18 @@ import {
   FaLayerGroup,
 } from "react-icons/fa";
 import Navbar from "../components/Navbar";
+import ConfirmModal from "../components/ConfirmModal";
+import UndoToast from "../components/UndoToast";
 import { ALL_CURATED_MOVIES, FALLBACK_TRENDING } from "../api/tmdb";
 import { CURATED_SHELVES } from "../data/shelfData";
 import { getTitleUrl } from "../utils/slug";
+import { supabase } from "../lib/supabase";
+import { useAuthModal } from "../context/AuthModalContext";
+import {
+  getUserMediaLists,
+  addToMediaList,
+  removeFromMediaList,
+} from "../lib/vouchSupabase";
 import "./Lists.css";
 
 // Helper to resolve poster image safely through proxy
@@ -96,23 +105,64 @@ export default function Lists() {
 
   // Movie Search Picker inside a list
   const [searchQuery, setSearchQuery] = useState("");
+  const [user, setUser] = useState(null);
+  const { openLogin } = useAuthModal();
+  const [confirmAction, setConfirmAction] = useState(null);
+  const [listToast, setListToast] = useState(null);
+  const toastTimerRef = useRef(null);
 
-  // Load lists from storage
-  const syncStorage = () => {
-    try {
-      const storedWl = JSON.parse(localStorage.getItem("vouch_watchlist") || "[]");
-      setWatchlist(Array.isArray(storedWl) ? storedWl : []);
-    } catch {
-      setWatchlist([]);
+  const showListToast = (msg, options = {}) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    const payload = options?.onUndo ? { message: msg, ...options } : msg;
+    setListToast(payload);
+    toastTimerRef.current = setTimeout(() => {
+      setListToast(null);
+    }, options?.onUndo ? 6000 : 2800);
+  };
+
+  // Sync Supabase auth user
+  useEffect(() => {
+    let mounted = true;
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (mounted) setUser(session?.user ?? null);
+    });
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (mounted) setUser(session?.user ?? null);
+    });
+    return () => {
+      mounted = false;
+      subscription?.unsubscribe();
+    };
+  }, []);
+
+  // Load built-in lists from Supabase + custom lists from localStorage
+  useEffect(() => {
+    let cancelled = false;
+    async function loadBuiltInLists() {
+      if (!user) {
+        if (!cancelled) {
+          setWatchlist([]);
+          setFavorites([]);
+        }
+        return;
+      }
+      try {
+        const lists = await getUserMediaLists(user.id);
+        if (!cancelled) {
+          setWatchlist(lists.watchlist || []);
+          setFavorites(lists.favorites || []);
+        }
+      } catch (err) {
+        console.error("Failed to load Supabase lists:", err);
+      }
     }
+    loadBuiltInLists();
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
 
-    try {
-      const storedFav = JSON.parse(localStorage.getItem("vouch_favorites") || "[]");
-      setFavorites(Array.isArray(storedFav) ? storedFav : []);
-    } catch {
-      setFavorites([]);
-    }
-
+  useEffect(() => {
     try {
       const storedCustom = JSON.parse(localStorage.getItem("vouch_custom_lists") || "null");
       if (storedCustom && Array.isArray(storedCustom)) {
@@ -124,12 +174,6 @@ export default function Lists() {
     } catch {
       setCustomLists(INITIAL_STARTER_LISTS);
     }
-  };
-
-  useEffect(() => {
-    syncStorage();
-    window.addEventListener("storage", syncStorage);
-    return () => window.removeEventListener("storage", syncStorage);
   }, []);
 
   // Built-in lists definitions
@@ -249,15 +293,30 @@ export default function Lists() {
 
   const handleDeleteCustomList = (e, listId) => {
     e.stopPropagation();
-    if (!window.confirm("Are you sure you want to delete this list?")) return;
+    const targetList = customLists.find((l) => l.id === listId);
+    if (!targetList) return;
 
-    const updated = customLists.filter((l) => l.id !== listId);
-    setCustomLists(updated);
-    localStorage.setItem("vouch_custom_lists", JSON.stringify(updated));
+    setConfirmAction({
+      title: "Delete Custom List",
+      message: `Are you sure you want to delete "${targetList.title}"?`,
+      confirmLabel: "Delete List",
+      onConfirm: () => {
+        const prevLists = customLists;
+        const updated = customLists.filter((l) => l.id !== listId);
+        setCustomLists(updated);
+        localStorage.setItem("vouch_custom_lists", JSON.stringify(updated));
+        if (activeListId === listId) setActiveListId(null);
+        setConfirmAction(null);
 
-    if (activeListId === listId) {
-      setActiveListId(null);
-    }
+        showListToast(`Deleted "${targetList.title}"`, {
+          onUndo: () => {
+            setCustomLists(prevLists);
+            localStorage.setItem("vouch_custom_lists", JSON.stringify(prevLists));
+            showListToast(`Restored "${targetList.title}"`);
+          },
+        });
+      },
+    });
   };
 
   const handleToggleMovieInActiveList = (movie) => {
@@ -266,17 +325,31 @@ export default function Lists() {
     const isAlreadyIn = activeList.movies.some((m) => String(m.id) === String(movie.id));
 
     if (activeList.isBuiltIn) {
-      const storageKey = activeList.storageKey;
-      let currentList = activeList.movies;
+      if (!user) {
+        openLogin();
+        return;
+      }
+      const listType = activeList.storageKey === "vouch_favorites" ? "favorites" : "watchlist";
+      const mediaId = String(movie.movie_id || movie.id);
+      const mediaType = movie.media_type === "game" ? "game" : "movie";
       let updated;
       if (isAlreadyIn) {
-        updated = currentList.filter((m) => String(m.id) !== String(movie.id));
+        updated = activeList.movies.filter((m) => String(m.id) !== mediaId);
+        if (listType === "watchlist") setWatchlist(updated);
+        if (listType === "favorites") setFavorites(updated);
+        removeFromMediaList({ userId: user.id, mediaId, mediaType, listType }).catch(() => {});
       } else {
-        updated = [movie, ...currentList];
+        updated = [movie, ...activeList.movies];
+        if (listType === "watchlist") setWatchlist(updated);
+        if (listType === "favorites") setFavorites(updated);
+        addToMediaList({
+          userId: user.id,
+          mediaId,
+          mediaType,
+          listType,
+          movieData: movie,
+        }).catch(() => {});
       }
-      localStorage.setItem(storageKey, JSON.stringify(updated));
-      if (storageKey === "vouch_watchlist") setWatchlist(updated);
-      if (storageKey === "vouch_favorites") setFavorites(updated);
     } else {
       let updatedMovies;
       if (isAlreadyIn) {
@@ -294,17 +367,79 @@ export default function Lists() {
     e.stopPropagation();
     if (!activeList) return;
 
+    const target = activeList.movies.find((m) => String(m.id) === String(movieId));
+    if (!target) return;
+
     if (activeList.isBuiltIn) {
-      const storageKey = activeList.storageKey;
-      const updated = activeList.movies.filter((m) => String(m.id) !== String(movieId));
-      localStorage.setItem(storageKey, JSON.stringify(updated));
-      if (storageKey === "vouch_watchlist") setWatchlist(updated);
-      if (storageKey === "vouch_favorites") setFavorites(updated);
+      if (!user) {
+        openLogin();
+        return;
+      }
+      const listType = activeList.storageKey === "vouch_favorites" ? "favorites" : "watchlist";
+      const listLabel = listType === "favorites" ? "Favourites" : "Watchlist";
+      const mediaType = target.media_type === "game" ? "game" : "movie";
+
+      setConfirmAction({
+        title: `Remove from ${listLabel}`,
+        message: `Remove "${target.title}" from ${listLabel}?`,
+        confirmLabel: "Remove",
+        onConfirm: async () => {
+          const updated = activeList.movies.filter((m) => String(m.id) !== String(movieId));
+          if (listType === "watchlist") setWatchlist(updated);
+          if (listType === "favorites") setFavorites(updated);
+          setConfirmAction(null);
+          try {
+            await removeFromMediaList({
+              userId: user.id,
+              mediaId: String(movieId),
+              mediaType,
+              listType,
+            });
+            showListToast(`Removed from ${listLabel}`, {
+              onUndo: async () => {
+                try {
+                  const restored = await addToMediaList({
+                    userId: user.id,
+                    mediaId: String(movieId),
+                    mediaType,
+                    listType,
+                    movieData: target,
+                  });
+                  if (listType === "watchlist") setWatchlist((prev) => [restored, ...prev]);
+                  if (listType === "favorites") setFavorites((prev) => [restored, ...prev]);
+                  showListToast(`Restored to ${listLabel}`);
+                } catch {}
+              },
+            });
+          } catch {}
+        },
+      });
     } else {
-      const updatedMovies = activeList.movies.filter((m) => String(m.id) !== String(movieId));
-      const updatedCustom = customLists.map((l) => (l.id === activeList.id ? { ...l, movies: updatedMovies } : l));
-      setCustomLists(updatedCustom);
-      localStorage.setItem("vouch_custom_lists", JSON.stringify(updatedCustom));
+      const currentListId = activeList.id;
+      const listTitle = activeList.title;
+      setConfirmAction({
+        title: "Remove from List",
+        message: `Remove "${target.title}" from "${listTitle}"?`,
+        confirmLabel: "Remove",
+        onConfirm: () => {
+          const prevCustom = customLists;
+          const updatedMovies = activeList.movies.filter((m) => String(m.id) !== String(movieId));
+          const updatedCustom = customLists.map((l) =>
+            l.id === currentListId ? { ...l, movies: updatedMovies } : l
+          );
+          setCustomLists(updatedCustom);
+          localStorage.setItem("vouch_custom_lists", JSON.stringify(updatedCustom));
+          setConfirmAction(null);
+
+          showListToast(`Removed from "${listTitle}"`, {
+            onUndo: () => {
+              setCustomLists(prevCustom);
+              localStorage.setItem("vouch_custom_lists", JSON.stringify(prevCustom));
+              showListToast(`Restored to "${listTitle}"`);
+            },
+          });
+        },
+      });
     }
   };
 
@@ -710,6 +845,17 @@ export default function Lists() {
           </div>
         )}
       </main>
+
+      <ConfirmModal
+        isOpen={Boolean(confirmAction)}
+        title={confirmAction?.title}
+        message={confirmAction?.message}
+        confirmLabel={confirmAction?.confirmLabel || "Confirm"}
+        onCancel={() => setConfirmAction(null)}
+        onConfirm={() => confirmAction?.onConfirm?.()}
+      />
+
+      <UndoToast toast={listToast} onDismiss={() => setListToast(null)} />
     </>
   );
 }

@@ -2,10 +2,12 @@ import React, { useState, useEffect, useMemo } from "react";
 import { Link, useNavigate, useLocation } from "react-router-dom";
 import { FaGamepad, FaStar, FaFire, FaCalendarAlt, FaTrophy, FaSearch, FaFilter } from "react-icons/fa";
 import Navbar from "../components/Navbar";
+import AnimationLoader from "../components/AnimationLoader";
 import { getPopularGames, getTrendingGames, getUpcomingGames, searchGames } from "../api/igdb";
+import { useVouchReviewSummary, computeCardRating } from "../utils/vouchRating";
 import "./Games.css";
 
-const PLATFORMS = ["All", "PC", "PlayStation", "Xbox", "Nintendo Switch"];
+const PLATFORMS = ["All", "PC", "PlayStation", "Xbox", "Nintendo Switch", "Mobile"];
 const GENRES = ["All", "Action", "Role-playing (RPG)", "Adventure", "Shooter", "Indie", "Strategy"];
 
 // Resilient fallback games curated with real IGDB image IDs and metadata
@@ -139,11 +141,17 @@ export default function Games() {
   const navigate = useNavigate();
   const location = useLocation();
   const queryParam = useMemo(() => new URLSearchParams(location.search).get("q") || "", [location.search]);
+  const platformParam = useMemo(() => new URLSearchParams(location.search).get("platform") || "All", [location.search]);
+  const genreParam = useMemo(() => new URLSearchParams(location.search).get("genre") || "All", [location.search]);
 
   const [activeTab, setActiveTab] = useState("popular"); // 'popular' | 'trending' | 'upcoming'
   const [searchQuery, setSearchQuery] = useState(queryParam);
-  const [selectedPlatform, setSelectedPlatform] = useState("All");
-  const [selectedGenre, setSelectedGenre] = useState("All");
+  const [selectedPlatform, setSelectedPlatform] = useState(
+    PLATFORMS.includes(platformParam) ? platformParam : "All"
+  );
+  const [selectedGenre, setSelectedGenre] = useState(
+    GENRES.includes(genreParam) ? genreParam : "All"
+  );
 
   const [popularGames, setPopularGames] = useState(FALLBACK_POPULAR);
   const [trendingGames, setTrendingGames] = useState(FALLBACK_POPULAR);
@@ -153,13 +161,14 @@ export default function Games() {
   const [loading, setLoading] = useState(true);
   const [searchLoading, setSearchLoading] = useState(false);
   const [error, setError] = useState(null);
+  const vouchSummary = useVouchReviewSummary();
 
-  // Sync searchQuery when URL query param changes
+  // Sync URL query params when navigating via navbar/category links
   useEffect(() => {
-    if (queryParam) {
-      setSearchQuery(queryParam);
-    }
-  }, [queryParam]);
+    setSearchQuery(queryParam);
+    setSelectedPlatform(PLATFORMS.includes(platformParam) ? platformParam : "All");
+    setSelectedGenre(GENRES.includes(genreParam) ? genreParam : "All");
+  }, [queryParam, platformParam, genreParam]);
 
   // Fetch initial shelves from IGDB via backend
   useEffect(() => {
@@ -270,9 +279,6 @@ export default function Games() {
         {/* HERO SECTION */}
         <section className="games-hero">
           <div className="games-hero-content">
-            <span className="games-badge">
-              <FaGamepad className="badge-icon" /> IGDB GAMING DATABASE
-            </span>
             <h1 className="games-hero-title">Video Games on Vouch</h1>
             <p className="games-hero-subtitle">
               Discover ratings, official platforms, developer credits, and authentic gamer verifications powered by the IGDB API.
@@ -283,7 +289,8 @@ export default function Games() {
               <FaSearch className="games-search-icon" />
               <input
                 type="text"
-                placeholder="Search games (e.g. Elden Ring, Cyberpunk 2077, Zelda)..."
+                aria-label="Search video games"
+                placeholder="Search games (e.g. Elden Ring, Cyberpunk 2077, Zelda)…"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="games-search-input"
@@ -292,6 +299,7 @@ export default function Games() {
                 <button
                   type="button"
                   className="games-clear-btn"
+                  aria-label="Clear game search"
                   onClick={() => setSearchQuery("")}
                 >
                   ✕
@@ -363,17 +371,10 @@ export default function Games() {
         {/* GAMES GRID */}
         <section className="games-grid-section">
           {loading || searchLoading ? (
-            <div className="games-grid skeleton-grid">
-              {Array.from({ length: 12 }).map((_, i) => (
-                <div key={i} className="game-card skeleton-card">
-                  <div className="skeleton-media" />
-                  <div className="skeleton-info">
-                    <div className="skeleton-line" style={{ width: "80%" }} />
-                    <div className="skeleton-line" style={{ width: "40%" }} />
-                  </div>
-                </div>
-              ))}
-            </div>
+            <AnimationLoader
+              compact
+              message={searchLoading ? `Searching games for "${searchQuery}"...` : "Loading video games from IGDB..."}
+            />
           ) : error ? (
             <div className="games-empty-state">
               <p className="empty-title">{error}</p>
@@ -390,7 +391,7 @@ export default function Games() {
               <h3 className="empty-title">No games found</h3>
               <p className="empty-desc">
                 {searchQuery
-                  ? `No games matching "${searchQuery}". Check the spelling or try another title.`
+                  ? `No games matching "${searchQuery}". Check the spelling or try another game.`
                   : "No games found matching your selected platform and genre filters."}
               </p>
             </div>
@@ -406,6 +407,8 @@ export default function Games() {
                       <text x="50%" y="50%" fill="#71717a" font-family="sans-serif" font-size="16" text-anchor="middle">No Cover</text>
                     </svg>
                   `)}`;
+
+                const { rating: displayRating, isVouchRated, vouchCount } = computeCardRating(game, vouchSummary);
 
                 return (
                   <Link
@@ -427,9 +430,16 @@ export default function Games() {
                           `)}`;
                         }}
                       />
-                      {game.rating && (
-                        <div className="game-card-rating">
-                          <FaStar className="star-icon" /> {game.rating}
+                      {displayRating && (
+                        <div
+                          className={`game-card-rating ${isVouchRated ? "vouch-rated" : ""}`}
+                          title={
+                            isVouchRated
+                              ? `Boosted by ${vouchCount} Vouch ${vouchCount === 1 ? "review" : "reviews"}`
+                              : "External IGDB rating"
+                          }
+                        >
+                          <FaStar className="star-icon" /> {displayRating}
                         </div>
                       )}
                       {game.year && (
