@@ -187,9 +187,9 @@
     "rating": null,
     "poster": "https://m.media-amazon.com/images/M/MV5BMmU5NGJlMzAtMGNmOC00YjJjLTgyMzUtNjAyYmE4Njg5YWMyXkEyXkFqcGc@._V1_QL75_UX380_CR0,0,380,562_.jpg",
     "type": "movie",
-    "searchCount": 1,
+    "searchCount": 2,
     "lastQuery": "The Batman",
-    "lastSearchedAt": 1796230336461
+    "lastSearchedAt": 1796252716694
   },
   "tt32916440": {
     "id": "tt32916440",
@@ -199,9 +199,9 @@
     "rating": null,
     "poster": "https://m.media-amazon.com/images/M/MV5BZTRhYjI1MTItMWYwMi00MjY5LWI1OTktMzQwNzA3MWJlN2QyXkEyXkFqcGc@._V1_QL75_UY562_CR35,0,380,562_.jpg",
     "type": "movie",
-    "searchCount": 6,
+    "searchCount": 9,
     "lastQuery": "Marty Supreme",
-    "lastSearchedAt": 1796251897018
+    "lastSearchedAt": 1796253460277
   },
   "tt16311594": {
     "id": "tt16311594",
@@ -235,8 +235,68 @@
     "rating": null,
     "poster": "https://m.media-amazon.com/images/M/MV5BMTExMzU0ODcxNDheQTJeQWpwZ15BbWU4MDE1OTI4MzAy._V1_QL75_UX380_CR0,16,380,562_.jpg",
     "type": "movie",
-    "searchCount": 11,
+    "searchCount": 22,
     "lastQuery": "Arrival",
-    "lastSearchedAt": 1796252434903
+    "lastSearchedAt": 1796254232839
+  },
+  "tt0096895": {
+    "id": "tt0096895",
+    "imdbID": "tt0096895",
+    "title": "Batman",
+    "year": "1989",
+    "rating": null,
+    "poster": "https://m.media-amazon.com/images/M/MV5BYzZmZWViM2EtNzhlMi00NzBlLWE0MWEtZDFjMjk3YjIyNTBhXkEyXkFqcGc@._V1_QL75_UX380_CR0,3,380,562_.jpg",
+    "type": "movie",
+    "searchCount": 2,
+    "lastQuery": "batman",
+    "lastSearchedAt": 1796252710175
+  },
+  "tt3299374": {
+    "id": "tt3299374",
+    "imdbID": "tt3299374",
+    "title": "Modern Warfare: Sunrise",
+    "year": "2013",
+    "rating": null,
+    "poster": "https://m.media-amazon.com/images/M/MV5BZDlhMDY1ODktZDUzZS00YWQxLThjYmYtMzk3MzM3ZTc4OTc4XkEyXkFqcGc@._V1_SX300.jpg",
+    "type": "movie",
+    "searchCount": 2,
+    "lastQuery": "modern warfare",
+    "lastSearchedAt": 1796253244988
+  },
+  "tt3138288": {
+    "id": "tt3138288",
+    "imdbID": "tt3138288",
+    "title": "Christopher Nolan & Richard Donner: A Conversation",
+    "year": "2013",
+    "rating": null,
+    "poster": "https://m.media-amazon.com/images/M/MV5BZDY4YzNkOWUtN2U5NC00MTJiLWI3MmQtYmU4YjA5NzQ4MjU3L2ltYWdlL2ltYWdlXkEyXkFqcGdeQXVyNjE0OTE2MDY@._V1_SX300.jpg",
+    "type": "movie",
+    "searchCount": 3,
+    "lastQuery": "Christopher Nolan",
+    "lastSearchedAt": 1796253665269
+  },
+  "tt22400044": {
+    "id": "tt22400044",
+    "imdbID": "tt22400044",
+    "title": "Valorant",
+    "year": "2020–",
+    "rating": null,
+    "poster": "https://m.media-amazon.com/images/M/MV5BODhkN2U1YzYtODQzZC00MTc5LTlmMmYtYjQ2ZGU2ZmM4YzJkXkEyXkFqcGdeQXVyMTE0MTc4MjU2._V1_SX300.jpg",
+    "type": "series",
+    "searchCount": 1,
+    "lastQuery": "valorant",
+    "lastSearchedAt": 1796253670901
+  },
+  "tt34695996": {
+    "id": "tt34695996",
+    "imdbID": "tt34695996",
+    "title": "Valorant Champions Tour 2024: Masters Shanghai",
+    "year": "2024",
+    "rating": null,
+    "poster": "https://m.media-amazon.com/images/M/MV5BOTg1ZTdjOGYtMzE4Zi00Mjc1LTk1ZTMtMWEyYzExODdmYWMxXkEyXkFqcGc@._V1_QL75_UY562_CR70,0,380,562_.jpg",
+    "type": "series",
+    "searchCount": 1,
+    "lastQuery": "Valorant Champions Tour 2024: Masters Shanghai",
+    "lastSearchedAt": 1796253678984
   }
 }
